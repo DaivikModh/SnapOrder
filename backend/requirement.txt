@@ -1,0 +1,7 @@
+dotenv
+multer
+express
+axios
+jsonwebtoken
+nodemailer
+cors
