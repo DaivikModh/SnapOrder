@@ -1,0 +1,281 @@
+import 'package:flutter/material.dart';
+import '../core/constants/api_constants.dart';
+import '../core/services/api_service.dart';
+
+/// Safely converts a dynamic JSON value to int.
+/// Handles both String ("1") and int (1) forms that PostgreSQL JSON returns.
+int _toInt(dynamic v) {
+  if (v == null) return 0;
+  if (v is int) return v;
+  return int.tryParse(v.toString()) ?? 0;
+}
+
+class CustomerProvider extends ChangeNotifier {
+  bool _isLoading = false;
+  Map<String, dynamic>? _linkedRestaurant;
+  List<dynamic> _approvedRestaurants = [];
+  Map<String, dynamic>? _todayMenu;
+  List<dynamic> _addresses = [];
+  List<dynamic> _orders = [];
+
+  // Cart state
+  final List<Map<String, dynamic>> _cartThalis = [];
+  final Map<int, int> _cartAddons = {}; // food_item_id -> quantity
+  final Map<int, Map<String, dynamic>> _addonDetails = {};
+
+  bool get isLoading => _isLoading;
+  Map<String, dynamic>? get linkedRestaurant => _linkedRestaurant;
+  List<dynamic> get approvedRestaurants => _approvedRestaurants;
+  Map<String, dynamic>? get todayMenu => _todayMenu;
+  List<dynamic> get addresses => _addresses;
+  List<dynamic> get orders => _orders;
+
+  List<Map<String, dynamic>> get cartThalis => _cartThalis;
+  Map<int, int> get cartAddons => _cartAddons;
+
+  int get cartCount {
+    int total = 0;
+    for (var t in _cartThalis) {
+      total += _toInt(t['quantity'] == 0 ? 1 : t['quantity']);
+    }
+    _cartAddons.forEach((k, v) => total += v);
+    return total;
+  }
+
+  double get cartSubtotal {
+    double total = 0;
+    for (var t in _cartThalis) {
+      final basePrice = double.tryParse('${t['item']['price']}') ?? 0;
+      double adj = 0;
+      if (t['adjustments'] != null) {
+        for (var a in (t['adjustments'] as List)) {
+          adj += (double.tryParse('${a['amount']}') ?? 0);
+        }
+      }
+      final unitPrice = (basePrice + adj).clamp(0.0, 99999.0);
+      final qty = _toInt(t['quantity']) == 0 ? 1 : _toInt(t['quantity']);
+      total += unitPrice * qty;
+    }
+
+    _cartAddons.forEach((id, qty) {
+      final item = _addonDetails[id];
+      if (item != null) {
+        final price = double.tryParse('${item['price']}') ?? 0;
+        total += price * qty;
+      }
+    });
+
+    return total;
+  }
+
+  Future<void> loadInitialData() async {
+    _isLoading = true;
+    notifyListeners();
+    try {
+      await Future.wait([
+        loadLinkedRestaurant(),
+        loadAddresses(),
+        loadOrders(),
+      ]);
+      if (_linkedRestaurant != null) {
+        await loadTodayMenu();
+      } else {
+        await loadApprovedRestaurants();
+      }
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> loadLinkedRestaurant() async {
+    try {
+      final res = await ApiService.get(ApiConstants.customerRestaurant);
+      if (res['success'] == true) {
+        _linkedRestaurant = res['restaurant'];
+      }
+    } catch (_) {}
+  }
+
+  Future<void> loadApprovedRestaurants() async {
+    try {
+      final res = await ApiService.get(ApiConstants.customerApprovedRestaurants);
+      if (res['success'] == true) {
+        _approvedRestaurants = res['restaurants'] ?? [];
+      }
+    } catch (_) {}
+  }
+
+  Future<void> linkRestaurant(int restaurantId) async {
+    _isLoading = true;
+    notifyListeners();
+    try {
+      final res = await ApiService.post(
+        ApiConstants.customerLinkRestaurant,
+        {'restaurant_id': restaurantId},
+      );
+      if (res['success'] == true) {
+        await loadLinkedRestaurant();
+        await loadTodayMenu();
+      }
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> loadTodayMenu() async {
+    try {
+      final res = await ApiService.get(ApiConstants.customerTodayMenu);
+      if (res['success'] == true) {
+        _todayMenu = res['menu'];
+        // Cache addon details
+        if (_todayMenu?['addons'] != null) {
+          for (var a in _todayMenu!['addons']) {
+            final id = _toInt(a['id']);
+            _addonDetails[id] = a;
+          }
+        }
+      }
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  Future<void> loadAddresses() async {
+    try {
+      final res = await ApiService.get(ApiConstants.customerAddresses);
+      if (res['success'] == true) {
+        _addresses = res['addresses'] ?? [];
+      }
+    } catch (_) {}
+    notifyListeners();
+  }
+
+  Future<void> addAddress({
+    required String recipientName,
+    required String phone,
+    required String addressLine,
+    String? landmark,
+    bool isDefault = false,
+  }) async {
+    final res = await ApiService.post(
+      ApiConstants.customerAddresses,
+      {
+        'recipient_name': recipientName,
+        'phone': phone,
+        'address_line': addressLine,
+        'landmark': landmark,
+        'is_default': isDefault,
+      },
+    );
+    if (res['success'] == true) {
+      await loadAddresses();
+    }
+  }
+
+  // Cart operations
+  void addThaliToCart(Map<String, dynamic> item, {List<Map<String, dynamic>>? adjustments}) {
+    _cartThalis.add({
+      'item': item,
+      'quantity': 1,
+      'adjustments': adjustments ?? [],
+    });
+    notifyListeners();
+  }
+
+  void removeThaliFromCart(int index) {
+    if (index >= 0 && index < _cartThalis.length) {
+      _cartThalis.removeAt(index);
+      notifyListeners();
+    }
+  }
+
+  void updateThaliQuantity(int index, int delta) {
+    if (index >= 0 && index < _cartThalis.length) {
+      final current = _toInt(_cartThalis[index]['quantity']);
+      final next = current + delta;
+      if (next <= 0) {
+        _cartThalis.removeAt(index);
+      } else {
+        _cartThalis[index]['quantity'] = next;
+      }
+      notifyListeners();
+    }
+  }
+
+  void setAddonQuantity(Map<String, dynamic> item, int quantity) {
+    final id = _toInt(item['id']);
+    _addonDetails[id] = item;
+    if (quantity <= 0) {
+      _cartAddons.remove(id);
+    } else {
+      _cartAddons[id] = quantity;
+    }
+    notifyListeners();
+  }
+
+  void clearCart() {
+    _cartThalis.clear();
+    _cartAddons.clear();
+    notifyListeners();
+  }
+
+  // Place Order
+  Future<Map<String, dynamic>> placeOrder({
+    required Map<String, dynamic> deliveryAddress,
+    required String paymentMethod,
+    String? deliveryInstructions,
+  }) async {
+    _isLoading = true;
+    notifyListeners();
+
+    try {
+      final formattedItems = _cartThalis.map((t) {
+        return {
+          'daily_menu_item_id': t['item']['id'],
+          'quantity': t['quantity'] ?? 1,
+          'adjustments': t['adjustments'] ?? [],
+        };
+      }).toList();
+
+      final formattedAddons = _cartAddons.entries.map((e) {
+        return {
+          'food_item_id': e.key,
+          'quantity': e.value,
+        };
+      }).toList();
+
+      final res = await ApiService.post(
+        ApiConstants.customerOrders,
+        {
+          'items': formattedItems,
+          'addons': formattedAddons,
+          'delivery_address': deliveryAddress,
+          'payment_method': paymentMethod,
+          'delivery_instructions': deliveryInstructions,
+        },
+      );
+
+      if (res['success'] == true) {
+        clearCart();
+        await loadOrders();
+        return res;
+      } else {
+        throw Exception(res['message'] ?? 'Failed to place order');
+      }
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> loadOrders() async {
+    try {
+      final res = await ApiService.get(ApiConstants.customerOrders);
+      if (res['success'] == true) {
+        _orders = res['orders'] ?? [];
+      }
+    } catch (_) {}
+    notifyListeners();
+  }
+}

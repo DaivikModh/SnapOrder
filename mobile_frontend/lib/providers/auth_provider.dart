@@ -1,0 +1,210 @@
+import 'package:flutter/material.dart';
+import '../core/constants/api_constants.dart';
+import '../core/services/api_service.dart';
+import '../core/services/storage_service.dart';
+
+class AuthProvider extends ChangeNotifier {
+  bool _isLoading = false;
+  String? _token;
+  String? _role;
+  Map<String, dynamic>? _user;
+  Map<String, dynamic>? _restaurant;
+  Locale _locale = const Locale('en');
+
+  bool get isLoading => _isLoading;
+  bool get isAuthenticated => _token != null && _token!.isNotEmpty;
+  String? get role => _role;
+  Map<String, dynamic>? get user => _user;
+  Map<String, dynamic>? get restaurant => _restaurant;
+  Locale get locale => _locale;
+
+  Future<void> initSession() async {
+    final lang = await StorageService.getLanguage();
+    _locale = Locale(lang);
+
+    final storedToken = await StorageService.getToken();
+    final storedRole = await StorageService.getRole();
+    if (storedToken != null && storedToken.isNotEmpty) {
+      _token = storedToken;
+      _role = storedRole;
+      try {
+        final res = await ApiService.get(ApiConstants.me);
+        if (res['success'] == true) {
+          _user = res['user'];
+          _restaurant = res['restaurant'];
+          if (_user?['preferred_language'] != null) {
+            _locale = Locale(_user!['preferred_language']);
+            await StorageService.setLanguage(_locale.languageCode);
+          }
+        }
+      } catch (_) {
+        // Token might be expired, clear session
+        await StorageService.clearAll();
+        _token = null;
+        _role = null;
+        _user = null;
+      }
+    }
+    notifyListeners();
+  }
+
+  Future<void> setLanguage(String langCode) async {
+    _locale = Locale(langCode);
+    await StorageService.setLanguage(langCode);
+    if (isAuthenticated) {
+      try {
+        await ApiService.put(ApiConstants.updateProfile, {'preferred_language': langCode});
+      } catch (_) {}
+    }
+    notifyListeners();
+  }
+
+  Future<void> login(String phone, String password) async {
+    _isLoading = true;
+    notifyListeners();
+
+    try {
+      final res = await ApiService.post(
+        ApiConstants.login,
+        {'phone': phone, 'password': password},
+        withAuth: false,
+      );
+
+      if (res['success'] == true) {
+        _token = res['token'];
+        _user = res['user'];
+        _role = _user?['role'];
+        _restaurant = res['restaurant'];
+
+        final userId = int.tryParse('${_user?['id']}') ?? 0;
+        await StorageService.saveAuthData(
+          token: _token!,
+          role: _role!,
+          userId: userId,
+          name: _user?['name'] ?? '',
+          phone: _user?['phone'] ?? '',
+        );
+
+        if (_user?['preferred_language'] != null) {
+          _locale = Locale(_user!['preferred_language']);
+          await StorageService.setLanguage(_locale.languageCode);
+        }
+      } else {
+        throw Exception(res['message'] ?? 'Login failed');
+      }
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> registerCustomer({
+    required String name,
+    required String phone,
+    required String password,
+    String? addressLine,
+    String? landmark,
+    int? restaurantId,
+  }) async {
+    _isLoading = true;
+    notifyListeners();
+
+    try {
+      final res = await ApiService.post(
+        ApiConstants.registerCustomer,
+        {
+          'name': name,
+          'phone': phone,
+          'password': password,
+          'preferred_language': _locale.languageCode,
+          'address_line': addressLine,
+          'landmark': landmark,
+          'restaurant_id': restaurantId,
+        },
+        withAuth: false,
+      );
+
+      if (res['success'] == true) {
+        _token = res['token'];
+        _user = res['user'];
+        _role = 'customer';
+
+        final userId = int.tryParse('${_user?['id']}') ?? 0;
+        await StorageService.saveAuthData(
+          token: _token!,
+          role: _role!,
+          userId: userId,
+          name: _user?['name'] ?? '',
+          phone: _user?['phone'] ?? '',
+        );
+      } else {
+        throw Exception(res['message'] ?? 'Registration failed');
+      }
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> registerOwner({
+    required String name,
+    required String phone,
+    required String password,
+    required String restaurantName,
+    required String restaurantPhone,
+    String? restaurantAddress,
+    String? upiId,
+    String? upiAccountType,
+  }) async {
+    _isLoading = true;
+    notifyListeners();
+
+    try {
+      final res = await ApiService.post(
+        ApiConstants.registerOwner,
+        {
+          'name': name,
+          'phone': phone,
+          'password': password,
+          'preferred_language': _locale.languageCode,
+          'restaurant_name': restaurantName,
+          'restaurant_phone': restaurantPhone,
+          'restaurant_address': restaurantAddress,
+          'upi_id': upiId,
+          'upi_account_type': upiAccountType,
+        },
+        withAuth: false,
+      );
+
+      if (res['success'] == true) {
+        _token = res['token'];
+        _user = res['user'];
+        _role = 'owner';
+        _restaurant = res['restaurant'];
+
+        final userId = int.tryParse('${_user?['id']}') ?? 0;
+        await StorageService.saveAuthData(
+          token: _token!,
+          role: _role!,
+          userId: userId,
+          name: _user?['name'] ?? '',
+          phone: _user?['phone'] ?? '',
+        );
+      } else {
+        throw Exception(res['message'] ?? 'Registration failed');
+      }
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> logout() async {
+    await StorageService.clearAll();
+    _token = null;
+    _role = null;
+    _user = null;
+    _restaurant = null;
+    notifyListeners();
+  }
+}

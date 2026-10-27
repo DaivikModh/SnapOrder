@@ -1,30 +1,59 @@
 const express = require("express");
 const cors = require("cors");
-const multer = require("multer");
+const path = require("path");
+const fs = require("fs");
+require("dotenv").config({ path: path.join(__dirname, ".env") });
+
 const app = express();
-const UserRouter = require("./routes/user")
-require("dotenv").config();
+const PORT = process.env.PORT || 3000;
+
+// Ensure uploads folder exists
+const uploadsDir = path.join(__dirname, "uploads");
+if (!fs.existsSync(uploadsDir)) {
+  fs.mkdirSync(uploadsDir, { recursive: true });
+}
+
+// Middlewares
 app.use(cors());
 app.use(express.json());
 app.use(express.urlencoded({ extended: true }));
+app.use("/uploads", express.static(uploadsDir));
 
-const db = require("./config/db");
+// Route handlers
+const authRoutes = require("./routes/auth");
+const adminRoutes = require("./routes/admin");
+const ownerRoutes = require("./routes/owner");
+const customerRoutes = require("./routes/customer");
 
-const PORT = process.env.PORT;
+app.use("/api/auth", authRoutes);
+app.use("/api/admin", adminRoutes);
+app.use("/api/owner", ownerRoutes);
+app.use("/api/customer", customerRoutes);
 
-const storage = multer.diskStorage({
-  destination: (req, file, cb) => {
-    cb(null, "uploads/");
-  },
-  filename: (req, file, cb) => {
-    cb(null, `${Date.now}-${file.originalname}`);
-  },
+// Health check
+app.get("/api/health", (req, res) => {
+  res.json({
+    status: "healthy",
+    timestamp: new Date().toISOString(),
+    service: "Tiffin Service Platform (SnapOrder API)",
+  });
 });
-const upload = multer({ storage: storage });
 
-// Routes
-app.use("/api/user",UserRouter);
-
-app.listen(PORT, function () {
-  console.log("Backend is live at port: 3000");
+// Centralized error handler
+app.use((err, req, res, next) => {
+  console.error("Unhandled error:", err);
+  res.status(500).json({
+    success: false,
+    message: "An internal server error occurred",
+    error: process.env.NODE_ENV === "development" ? err.message : undefined,
+  });
 });
+
+app.listen(PORT, () => {
+  console.log(`===============================================`);
+  console.log(` SnapOrder Backend API is live on port ${PORT}`);
+  console.log(` Health check: http://localhost:${PORT}/api/health`);
+  console.log(`===============================================`);
+});
+
+module.exports = app;

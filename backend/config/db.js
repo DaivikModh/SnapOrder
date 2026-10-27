@@ -1,18 +1,26 @@
-const { Pool } = require("pg");
-require("dotenv").config();
+const { Pool, types } = require("pg");
+const path = require("path");
+require("dotenv").config({ path: path.join(__dirname, "../.env") });
+
+// Parse numeric types to float for JSON output
+types.setTypeParser(1700, (val) => (val === null ? null : parseFloat(val)));
 
 const pool = new Pool({
-  user: process.env.DB_USER,
-  host: process.env.DB_HOST,
-  database: process.env.DB_NAME,
-  password: process.env.DB_PASSWORD,
-  port: process.env.DB_PORT,
+  host: process.env.DB_HOST || "127.0.0.1",
+  port: parseInt(process.env.DB_PORT || "5432", 10),
+  user: process.env.DB_USER || "postgres",
+  password: process.env.DB_PASSWORD || "999999",
+  database: process.env.DB_NAME || "tiffin_db",
+  max: 20,
+  idleTimeoutMillis: 30000,
 });
 
-pool.on("connect", () => {
-  console.log("Connected to the PostgreSQL database.");
+pool.on("error", (err) => {
+  console.error("Unexpected error on idle PostgreSQL client", err);
 });
 
 module.exports = {
+  pool,
   query: (text, params) => pool.query(text, params),
+  getClient: () => pool.connect(),
 };
