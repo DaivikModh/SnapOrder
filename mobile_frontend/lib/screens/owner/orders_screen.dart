@@ -1,9 +1,10 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../../core/localization/app_localizations.dart';
+import '../../core/services/external_launch_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/owner_provider.dart';
+import '../../widgets/loading_dialog.dart';
 import 'manual_order_screen.dart';
 
 class OwnerOrdersScreen extends StatefulWidget {
@@ -54,16 +55,19 @@ class _OwnerOrdersScreenState extends State<OwnerOrdersScreen> with SingleTicker
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
             onPressed: () async {
               Navigator.pop(ctx);
+              LoadingDialog.show(context, message: 'Cancelling order...');
               final owner = Provider.of<OwnerProvider>(context, listen: false);
               try {
                 await owner.cancelOrder(orderId, reasonController.text.trim());
                 if (context.mounted) {
+                  LoadingDialog.hide(context);
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(content: Text('Order cancelled successfully')),
                   );
                 }
               } catch (e) {
                 if (context.mounted) {
+                  LoadingDialog.hide(context);
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(content: Text('Error: ${e.toString().replaceAll("Exception: ", "")}')),
                   );
@@ -77,12 +81,16 @@ class _OwnerOrdersScreenState extends State<OwnerOrdersScreen> with SingleTicker
     );
   }
 
-  void _openExternalMaps(String address) async {
-    if (address.trim().isEmpty) return;
-    final encoded = Uri.encodeComponent(address.trim());
-    final mapUrl = Uri.parse('https://www.google.com/maps/search/?api=1&query=$encoded');
-    if (await canLaunchUrl(mapUrl)) {
-      await launchUrl(mapUrl, mode: LaunchMode.externalApplication);
+  Future<void> _openExternalMaps({double? latitude, double? longitude, String? address}) async {
+    final ok = await ExternalLaunchService.launchMaps(
+      latitude: latitude,
+      longitude: longitude,
+      addressText: address,
+    );
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open maps application')),
+      );
     }
   }
 
@@ -239,9 +247,23 @@ class _OwnerOrdersScreenState extends State<OwnerOrdersScreen> with SingleTicker
                     ],
                   ),
                   const SizedBox(height: 6),
-                  Text(
-                    'Customer: ${order['customer_name'] ?? 'Customer'} (${order['customer_phone'] ?? ''})',
-                    style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                  Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          'Customer: ${order['customer_name'] ?? 'Customer'} (${order['customer_phone'] ?? ''})',
+                          style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
+                        ),
+                      ),
+                      if (order['customer_phone'] != null && order['customer_phone'].toString().trim().isNotEmpty)
+                        IconButton(
+                          icon: const Icon(Icons.call, size: 18, color: AppTheme.accentGreen),
+                          padding: EdgeInsets.zero,
+                          constraints: const BoxConstraints(),
+                          onPressed: () => ExternalLaunchService.launchDialer(order['customer_phone']),
+                          tooltip: 'Call Customer',
+                        ),
+                    ],
                   ),
                   const SizedBox(height: 4),
                   if (addressText.isNotEmpty)
@@ -257,7 +279,11 @@ class _OwnerOrdersScreenState extends State<OwnerOrdersScreen> with SingleTicker
                         ),
                         TextButton.icon(
                           style: TextButton.styleFrom(padding: EdgeInsets.zero),
-                          onPressed: () => _openExternalMaps(addressText),
+                          onPressed: () {
+                            final lat = double.tryParse('${addr['latitude']}');
+                            final lng = double.tryParse('${addr['longitude']}');
+                            _openExternalMaps(latitude: lat, longitude: lng, address: addressText);
+                          },
                           icon: const Icon(Icons.navigation, size: 14),
                           label: const Text('Map', style: TextStyle(fontSize: 12)),
                         ),
@@ -310,15 +336,18 @@ class _OwnerOrdersScreenState extends State<OwnerOrdersScreen> with SingleTicker
                                 textStyle: const TextStyle(fontSize: 11),
                               ),
                               onPressed: () async {
+                                LoadingDialog.show(context, message: 'Verifying UPI payment...');
                                 try {
                                   await owner.verifyUpiPayment(order['id']);
                                   if (context.mounted) {
+                                    LoadingDialog.hide(context);
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       const SnackBar(content: Text('UPI Payment verified successfully')),
                                     );
                                   }
                                 } catch (e) {
                                   if (context.mounted) {
+                                    LoadingDialog.hide(context);
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       SnackBar(content: Text('Error: ${e.toString().replaceAll("Exception: ", "")}')),
                                     );
@@ -342,15 +371,18 @@ class _OwnerOrdersScreenState extends State<OwnerOrdersScreen> with SingleTicker
                             child: ElevatedButton.icon(
                               style: ElevatedButton.styleFrom(backgroundColor: AppTheme.accentGreen),
                               onPressed: () async {
+                                LoadingDialog.show(context, message: 'Updating order status...');
                                 try {
                                   await owner.deliverCodOrder(order['id']);
                                   if (context.mounted) {
+                                    LoadingDialog.hide(context);
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       const SnackBar(content: Text('Order marked Delivered & Paid!')),
                                     );
                                   }
                                 } catch (e) {
                                   if (context.mounted) {
+                                    LoadingDialog.hide(context);
                                     ScaffoldMessenger.of(context).showSnackBar(
                                       SnackBar(content: Text('Error: ${e.toString().replaceAll("Exception: ", "")}')),
                                     );
@@ -370,15 +402,18 @@ class _OwnerOrdersScreenState extends State<OwnerOrdersScreen> with SingleTicker
                               style: ElevatedButton.styleFrom(backgroundColor: AppTheme.accentGreen),
                               onPressed: isUpiVerified
                                   ? () async {
+                                      LoadingDialog.show(context, message: 'Marking delivered...');
                                       try {
                                         await owner.deliverOnlineOrder(order['id']);
                                         if (context.mounted) {
+                                          LoadingDialog.hide(context);
                                           ScaffoldMessenger.of(context).showSnackBar(
                                             const SnackBar(content: Text('Order marked Delivered!')),
                                           );
                                         }
                                       } catch (e) {
                                         if (context.mounted) {
+                                          LoadingDialog.hide(context);
                                           ScaffoldMessenger.of(context).showSnackBar(
                                             SnackBar(content: Text('Error: ${e.toString().replaceAll("Exception: ", "")}')),
                                           );

@@ -5,6 +5,7 @@ import '../../core/localization/app_localizations.dart';
 import '../../core/services/api_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/owner_provider.dart';
+import '../../widgets/loading_dialog.dart';
 
 class ManualOrderScreen extends StatefulWidget {
   final List<dynamic>? initialCustomers;
@@ -256,6 +257,7 @@ class _ManualOrderScreenState extends State<ManualOrderScreen> {
         }
       }
 
+      LoadingDialog.show(context, message: 'Creating manual order...');
       final res = await owner.createManualOrder(
         isNewCustomer: _isNewCustomer,
         customerId: _isNewCustomer ? null : _selectedCustomer?['id'],
@@ -270,6 +272,7 @@ class _ManualOrderScreenState extends State<ManualOrderScreen> {
 
       if (res['success'] == true) {
         if (mounted) {
+          LoadingDialog.hide(context);
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(l10n.translate('manual_order_created')),
@@ -280,6 +283,7 @@ class _ManualOrderScreenState extends State<ManualOrderScreen> {
         }
       } else {
         if (mounted) {
+          LoadingDialog.hide(context);
           ScaffoldMessenger.of(context).showSnackBar(
             SnackBar(
               content: Text(res['message'] ?? 'Failed to create manual order'),
@@ -290,6 +294,7 @@ class _ManualOrderScreenState extends State<ManualOrderScreen> {
       }
     } catch (e) {
       if (mounted) {
+        LoadingDialog.hide(context);
         ScaffoldMessenger.of(context).showSnackBar(
           SnackBar(
             content: Text('Error: ${e.toString().replaceAll("Exception: ", "")}'),
@@ -683,6 +688,8 @@ class _ManualOrderScreenState extends State<ManualOrderScreen> {
                 final id = addon['id'] is int ? addon['id'] as int : int.tryParse('${addon['id']}') ?? 0;
                 final name = addon['name_en'] ?? 'Addon';
                 final price = double.tryParse('${addon['price']}') ?? 0.0;
+                final pieces = (addon['pieces'] is int) ? addon['pieces'] as int : (int.tryParse('${addon['pieces']}') ?? 1);
+                final pieceLabel = pieces > 1 ? 'for $pieces pcs' : 'for 1 pc';
                 final qty = _addonQuantities[id] ?? 0;
 
                 return Padding(
@@ -694,8 +701,10 @@ class _ManualOrderScreenState extends State<ManualOrderScreen> {
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
                             Text(name, style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13)),
-                            Text('₹${price.toStringAsFixed(0)}',
-                                style: TextStyle(color: Colors.grey.shade700, fontSize: 12)),
+                            Text(
+                              '₹${price.toStringAsFixed(0)} $pieceLabel${qty > 0 && pieces > 1 ? ' • Total: ${qty * pieces} pcs' : ''}',
+                              style: TextStyle(color: Colors.grey.shade700, fontSize: 12),
+                            ),
                           ],
                         ),
                       ),

@@ -3,13 +3,17 @@ import 'package:provider/provider.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../core/constants/api_constants.dart';
 import '../../core/localization/app_localizations.dart';
+import '../../core/services/external_launch_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/services/location_service.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/customer_provider.dart';
 import '../../widgets/active_order_banner.dart';
+import '../auth/login_screen.dart';
 import 'cart_checkout_screen.dart';
 import 'order_history_screen.dart';
+import 'saved_addresses_screen.dart';
+import '../../widgets/loading_dialog.dart';
 
 class CustomerHomeScreen extends StatefulWidget {
   const CustomerHomeScreen({super.key});
@@ -279,8 +283,13 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                             backgroundColor: AppTheme.primaryOrange,
                             padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
                           ),
-                          onPressed: () {
-                            cust.linkRestaurant(rest['id']);
+                          onPressed: () async {
+                            LoadingDialog.show(context, message: 'Connecting to restaurant...');
+                            try {
+                              await cust.linkRestaurant(rest['id']);
+                            } finally {
+                              if (context.mounted) LoadingDialog.hide(context);
+                            }
                           },
                           child: const Text('Select', style: TextStyle(color: Colors.white)),
                         ),
@@ -474,21 +483,11 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               minimumSize: const Size(70, 34),
             ),
             onPressed: () async {
-              final uri = Uri.parse('tel:$phone');
-              try {
-                if (await canLaunchUrl(uri)) {
-                  await launchUrl(uri);
-                } else if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(l10n.translate('unable_to_open_dialer'))),
-                  );
-                }
-              } catch (_) {
-                if (context.mounted) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    SnackBar(content: Text(l10n.translate('unable_to_open_dialer'))),
-                  );
-                }
+              final ok = await ExternalLaunchService.launchDialer(phone);
+              if (!ok && context.mounted) {
+                ScaffoldMessenger.of(context).showSnackBar(
+                  SnackBar(content: Text(l10n.translate('unable_to_open_dialer'))),
+                );
               }
             },
             icon: const Icon(Icons.call, size: 14),
@@ -576,12 +575,70 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         : int.tryParse('${addon['id']}') ?? 0;
     final qty = cust.cartAddons[id] ?? 0;
     final price = double.tryParse('${addon['price']}') ?? 0;
+    final pieces = (addon['pieces'] is int)
+        ? addon['pieces'] as int
+        : (int.tryParse('${addon['pieces']}') ?? 1);
+
+    final pieceLabel = pieces > 1 ? 'for $pieces pcs' : 'for 1 pc';
+    final desc = addon['display_description'] ?? addon['description_en'];
+    final descText = (desc != null && desc.toString().trim().isNotEmpty) ? ' • ${desc.toString().trim()}' : '';
 
     return Card(
       margin: const EdgeInsets.only(bottom: 8),
       child: ListTile(
-        title: Text(addon['display_name'] ?? addon['name_en'] ?? '', style: const TextStyle(fontWeight: FontWeight.w600)),
-        subtitle: Text('₹${price.toStringAsFixed(0)}'),
+        title: Row(
+          children: [
+            Expanded(
+              child: Text(
+                addon['display_name'] ?? addon['name_en'] ?? '',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+            if (pieces > 1)
+              Container(
+                margin: const EdgeInsets.only(left: 6),
+                padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+                decoration: BoxDecoration(
+                  color: Colors.orange.shade50,
+                  borderRadius: BorderRadius.circular(4),
+                  border: Border.all(color: Colors.orange.shade200),
+                ),
+                child: Text(
+                  '$pieces pcs',
+                  style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.bold,
+                    color: Colors.orange.shade900,
+                  ),
+                ),
+              ),
+          ],
+        ),
+        subtitle: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const SizedBox(height: 2),
+            Text(
+              '₹${price.toStringAsFixed(0)} $pieceLabel$descText',
+              style: TextStyle(
+                color: Colors.grey.shade800,
+                fontSize: 13,
+                fontWeight: FontWeight.w500,
+              ),
+            ),
+            if (qty > 0) ...[
+              const SizedBox(height: 2),
+              Text(
+                'Selected: $qty portion${qty > 1 ? 's' : ''}${pieces > 1 ? ' (${qty * pieces} pcs total)' : ''} = ₹${(price * qty).toStringAsFixed(0)}',
+                style: const TextStyle(
+                  color: AppTheme.primaryOrange,
+                  fontSize: 12,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ],
+          ],
+        ),
         trailing: qty == 0
             ? OutlinedButton(
                 onPressed: () => cust.setAddonQuantity(addon, 1),
@@ -753,6 +810,19 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         ),
         const SizedBox(height: 16),
         ListTile(
+          leading: const Icon(Icons.location_on_outlined, color: AppTheme.primaryOrange),
+          title: Text(l10n.translate('saved_addresses')),
+          subtitle: Text('${cust.addresses.length} ${l10n.translate('delivery_address').toLowerCase()}'),
+          trailing: const Icon(Icons.arrow_forward_ios, size: 16),
+          onTap: () {
+            Navigator.push(
+              context,
+              MaterialPageRoute(builder: (_) => const SavedAddressesScreen()),
+            );
+          },
+        ),
+        const Divider(),
+        ListTile(
           leading: const Icon(Icons.language, color: AppTheme.primaryOrange),
           title: Text(l10n.translate('switch_language')),
           subtitle: Text(
@@ -799,7 +869,15 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         ListTile(
           leading: const Icon(Icons.logout, color: Colors.red),
           title: Text(l10n.translate('logout'), style: const TextStyle(color: Colors.red)),
-          onTap: () => auth.logout(),
+          onTap: () async {
+            await auth.logout();
+            if (context.mounted) {
+              Navigator.of(context).pushAndRemoveUntil(
+                MaterialPageRoute(builder: (_) => const LoginScreen()),
+                (route) => false,
+              );
+            }
+          },
         ),
       ],
     );

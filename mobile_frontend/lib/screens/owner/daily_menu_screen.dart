@@ -6,6 +6,7 @@ import '../../providers/owner_provider.dart';
 import 'thali_templates_screen.dart';
 import 'menu_history_screen.dart';
 import 'addons_management_screen.dart';
+import '../../widgets/loading_dialog.dart';
 
 class DailyMenuScreen extends StatefulWidget {
   const DailyMenuScreen({super.key});
@@ -171,15 +172,18 @@ class _DailyMenuScreenState extends State<DailyMenuScreen> {
             style: ElevatedButton.styleFrom(backgroundColor: Colors.red.shade700),
             onPressed: () async {
               Navigator.pop(ctx);
+              LoadingDialog.show(context, message: 'Unpublishing menu...');
               try {
                 await owner.unpublishDailyMenu(menuId);
                 if (context.mounted) {
+                  LoadingDialog.hide(context);
                   ScaffoldMessenger.of(context).showSnackBar(
                     const SnackBar(content: Text('Menu unpublished! Customers can no longer place new orders.')),
                   );
                 }
               } catch (e) {
                 if (context.mounted) {
+                  LoadingDialog.hide(context);
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
                       content: Text('Error: ${e.toString().replaceAll("Exception: ", "")}'),
@@ -190,6 +194,49 @@ class _DailyMenuScreenState extends State<DailyMenuScreen> {
               }
             },
             child: Text(l10n.translate('confirm'), style: const TextStyle(color: Colors.white)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _confirmDeleteDraft(BuildContext context, OwnerProvider owner, dynamic menuId, String menuName) {
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Delete Draft Menu'),
+        content: Text('Are you sure you want to delete the draft "$menuName"? This action cannot be undone.'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Cancel'),
+          ),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: Colors.red),
+            onPressed: () async {
+              Navigator.pop(ctx);
+              LoadingDialog.show(context, message: 'Deleting draft menu...');
+              try {
+                await owner.deleteDailyMenuDraft(menuId);
+                if (context.mounted) {
+                  LoadingDialog.hide(context);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Draft menu deleted successfully')),
+                  );
+                }
+              } catch (e) {
+                if (context.mounted) {
+                  LoadingDialog.hide(context);
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Error: ${e.toString().replaceAll("Exception: ", "")}'),
+                      backgroundColor: Colors.red.shade700,
+                    ),
+                  );
+                }
+              }
+            },
+            child: const Text('Delete', style: TextStyle(color: Colors.white)),
           ),
         ],
       ),
@@ -642,7 +689,9 @@ class _DailyMenuScreenState extends State<DailyMenuScreen> {
                           style: TextStyle(fontSize: 12, color: Colors.grey.shade800),
                         ),
                         const SizedBox(height: 10),
-                        Row(
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
                           children: [
                             if (isPublished) ...[
                               ElevatedButton.icon(
@@ -655,7 +704,6 @@ class _DailyMenuScreenState extends State<DailyMenuScreen> {
                                 icon: const Icon(Icons.edit, size: 14),
                                 label: Text(l10n.translate('edit_menu'), style: const TextStyle(fontSize: 12)),
                               ),
-                              const SizedBox(width: 8),
                               OutlinedButton.icon(
                                 style: OutlinedButton.styleFrom(
                                   foregroundColor: Colors.red.shade700,
@@ -675,15 +723,18 @@ class _DailyMenuScreenState extends State<DailyMenuScreen> {
                                   minimumSize: const Size(60, 32),
                                 ),
                                 onPressed: () async {
+                                  LoadingDialog.show(context, message: 'Publishing menu...');
                                   try {
                                     await owner.publishDailyMenu(m['id']);
                                     if (context.mounted) {
+                                      LoadingDialog.hide(context);
                                       ScaffoldMessenger.of(context).showSnackBar(
                                         const SnackBar(content: Text('Menu published! Customers can now order.')),
                                       );
                                     }
                                   } catch (e) {
                                     if (context.mounted) {
+                                      LoadingDialog.hide(context);
                                       ScaffoldMessenger.of(context).showSnackBar(
                                         SnackBar(
                                           content: Text('Error: ${e.toString().replaceAll("Exception: ", "")}'),
@@ -696,11 +747,26 @@ class _DailyMenuScreenState extends State<DailyMenuScreen> {
                                 icon: const Icon(Icons.publish, size: 14),
                                 label: Text(l10n.translate('publish_menu'), style: const TextStyle(fontSize: 12)),
                               ),
-                              const SizedBox(width: 8),
                               OutlinedButton.icon(
                                 onPressed: () => _showEditMenuDialog(context, owner, m),
                                 icon: const Icon(Icons.edit, size: 14),
                                 label: Text(l10n.translate('edit_menu'), style: const TextStyle(fontSize: 12)),
+                              ),
+                              OutlinedButton.icon(
+                                style: OutlinedButton.styleFrom(
+                                  foregroundColor: Colors.red.shade700,
+                                  side: BorderSide(color: Colors.red.shade300),
+                                  padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                                  minimumSize: const Size(60, 32),
+                                ),
+                                onPressed: () => _confirmDeleteDraft(
+                                  context,
+                                  owner,
+                                  m['id'],
+                                  m['name_en_snapshot'] ?? 'Daily Thali',
+                                ),
+                                icon: const Icon(Icons.delete_outline, size: 14),
+                                label: const Text('Delete Draft', style: TextStyle(fontSize: 12)),
                               ),
                             ],
                           ],

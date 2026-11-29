@@ -163,7 +163,8 @@ void main() {
       await tester.pump();
       await tester.pump(const Duration(milliseconds: 100));
 
-      // In Profile tab, Logout ListTile must be present
+      // In Profile tab, scroll until Logout is visible and verify
+      await tester.scrollUntilVisible(find.byIcon(Icons.logout), 50.0);
       expect(find.byIcon(Icons.logout), findsOneWidget);
       expect(find.text('Sign Out'), findsOneWidget);
     });

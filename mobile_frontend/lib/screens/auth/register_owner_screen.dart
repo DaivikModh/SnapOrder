@@ -5,6 +5,7 @@ import '../../core/localization/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/auth_provider.dart';
 import '../../widgets/profile_avatar_picker.dart';
+import '../owner/owner_home_screen.dart';
 
 class RegisterOwnerScreen extends StatefulWidget {
   const RegisterOwnerScreen({super.key});
@@ -22,6 +23,7 @@ class _RegisterOwnerScreenState extends State<RegisterOwnerScreen> {
   final _restaurantAddressController = TextEditingController();
   final _upiIdController = TextEditingController();
   String _upiAccountType = 'merchant';
+  bool _autoUpiVerification = false;
   final _formKey = GlobalKey<FormState>();
   Uint8List? _avatarBytes;
 
@@ -56,10 +58,14 @@ class _RegisterOwnerScreenState extends State<RegisterOwnerScreen> {
         restaurantAddress: _restaurantAddressController.text.trim(),
         upiId: _upiIdController.text.trim().isNotEmpty ? _upiIdController.text.trim() : null,
         upiAccountType: _upiIdController.text.trim().isNotEmpty ? _upiAccountType : null,
+        autoUpiVerificationEnabled: _autoUpiVerification,
         avatarUrl: avatarUrl,
       );
       if (!mounted) return;
-      Navigator.pop(context);
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => const OwnerHomeScreen()),
+        (route) => false,
+      );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
@@ -225,6 +231,30 @@ class _RegisterOwnerScreenState extends State<RegisterOwnerScreen> {
                       ),
                     ),
                   ],
+                ),
+                const SizedBox(height: 12),
+                Container(
+                  decoration: BoxDecoration(
+                    color: Colors.grey.shade50,
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: Colors.grey.shade300),
+                  ),
+                  child: SwitchListTile(
+                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+                    activeColor: AppTheme.primaryOrange,
+                    title: const Text(
+                      'UPI notification phone and restaurant phone are the same',
+                      style: TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                    ),
+                    subtitle: Text(
+                      _autoUpiVerification
+                          ? 'Auto-verification enabled: incoming payment notifications will automatically verify pending customer UPI orders.'
+                          : 'Default: OFF (Manual approval). You will manually confirm customer UPI payments.',
+                      style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                    ),
+                    value: _autoUpiVerification,
+                    onChanged: (val) => setState(() => _autoUpiVerification = val),
+                  ),
                 ),
                 const SizedBox(height: 24),
                 ElevatedButton(

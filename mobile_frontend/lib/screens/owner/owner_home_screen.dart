@@ -2,9 +2,11 @@ import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/constants/api_constants.dart';
 import '../../core/localization/app_localizations.dart';
+import '../../core/services/upi_notification_parser_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/owner_provider.dart';
+import '../auth/login_screen.dart';
 import 'addons_management_screen.dart';
 import 'daily_menu_screen.dart';
 import 'orders_screen.dart';
@@ -25,7 +27,9 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      Provider.of<OwnerProvider>(context, listen: false).loadInitialData();
+      final owner = Provider.of<OwnerProvider>(context, listen: false);
+      owner.loadInitialData();
+      UpiNotificationParserService.instance.initialize(owner);
     });
   }
 
@@ -184,6 +188,109 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
             title: const Text('Kitchen Address'),
             subtitle: Text(rest['address'] ?? 'Not set'),
           ),
+          const SizedBox(height: 12),
+          Card(
+            shape: RoundedRectangleBorder(
+              borderRadius: BorderRadius.circular(12),
+              side: BorderSide(color: Colors.grey.shade300),
+            ),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.qr_code_scanner, color: AppTheme.primaryOrange),
+                        const SizedBox(width: 8),
+                        const Text(
+                          'UPI Payment Verification',
+                          style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                        ),
+                      ],
+                    ),
+                  ),
+                  SwitchListTile(
+                    title: const Text(
+                      'Auto-verify via Phone Notifications',
+                      style: TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
+                    ),
+                    subtitle: Text(
+                      owner.isAutoUpiVerificationEnabled
+                          ? 'Active: incoming bank/UPI notifications on this phone will auto-verify pending customer orders.'
+                          : 'Disabled: manual approval required with "Verify UPI" button.',
+                      style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
+                    ),
+                    value: owner.isAutoUpiVerificationEnabled,
+                    activeColor: AppTheme.primaryOrange,
+                    onChanged: (val) async {
+                      try {
+                        await owner.setAutoUpiVerification(val);
+                        if (val) {
+                          final granted = await UpiNotificationParserService.instance.isNotificationAccessGranted();
+                          if (!granted && context.mounted) {
+                            showDialog(
+                              context: context,
+                              builder: (ctx) => AlertDialog(
+                                title: const Text('Notification Access Needed'),
+                                content: const Text(
+                                  'To automatically detect incoming UPI payments from Google Pay, PhonePe, Paytm, or bank SMS, please allow SnapOrder in Android Notification Access settings.',
+                                ),
+                                actions: [
+                                  TextButton(
+                                    onPressed: () => Navigator.pop(ctx),
+                                    child: const Text('Later'),
+                                  ),
+                                  ElevatedButton(
+                                    onPressed: () {
+                                      Navigator.pop(ctx);
+                                      UpiNotificationParserService.instance.openNotificationSettings();
+                                    },
+                                    child: const Text('Open Settings'),
+                                  ),
+                                ],
+                              ),
+                            );
+                          }
+                        }
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(
+                                val
+                                    ? 'Auto UPI verification enabled'
+                                    : 'Auto UPI verification disabled (Manual approval mode)',
+                              ),
+                              backgroundColor: Colors.green.shade700,
+                            ),
+                          );
+                        }
+                      } catch (e) {
+                        if (context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(
+                              content: Text(e.toString().replaceAll('Exception: ', '')),
+                              backgroundColor: Colors.red.shade700,
+                            ),
+                          );
+                        }
+                      }
+                    },
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
+                    child: OutlinedButton.icon(
+                      icon: const Icon(Icons.bug_report_outlined, size: 18),
+                      label: const Text('Test Notification Parser / Simulator', style: TextStyle(fontSize: 13)),
+                      onPressed: () => _showNotificationSimulatorDialog(context, owner),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
           const SizedBox(height: 8),
           ListTile(
             leading: const Icon(Icons.dashboard_customize, color: AppTheme.primaryOrange),
@@ -214,9 +321,130 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
           ListTile(
             leading: const Icon(Icons.exit_to_app, color: Colors.red),
             title: Text(l10n.translate('logout'), style: const TextStyle(color: Colors.red)),
-            onTap: () => auth.logout(),
+            onTap: () async {
+              await auth.logout();
+              if (context.mounted) {
+                Navigator.of(context).pushAndRemoveUntil(
+                  MaterialPageRoute(builder: (_) => const LoginScreen()),
+                  (route) => false,
+                );
+              }
+            },
           ),
         ],
+      ),
+    );
+  }
+
+  void _showNotificationSimulatorDialog(BuildContext context, OwnerProvider owner) {
+    final controller = TextEditingController(
+      text: 'Received ₹120.00 from Customer Rahul. UPI Ref 432198765432',
+    );
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) {
+          return AlertDialog(
+            title: const Row(
+              children: [
+                Icon(Icons.mark_email_read_outlined, color: AppTheme.primaryOrange),
+                SizedBox(width: 8),
+                Text('Test Notification Event', style: TextStyle(fontSize: 16)),
+              ],
+            ),
+            content: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text(
+                    'Simulate an incoming UPI/Bank notification to test parser and auto-order matching:',
+                    style: TextStyle(fontSize: 13, color: Colors.grey),
+                  ),
+                  const SizedBox(height: 12),
+                  TextField(
+                    controller: controller,
+                    maxLines: 3,
+                    decoration: const InputDecoration(
+                      labelText: 'Notification Text',
+                      border: OutlineInputBorder(),
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  const Text('Quick Samples:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 6),
+                  Wrap(
+                    spacing: 6,
+                    runSpacing: 6,
+                    children: [
+                      ActionChip(
+                        label: const Text('Google Pay', style: TextStyle(fontSize: 11)),
+                        onPressed: () {
+                          controller.text = 'Received ₹150.00 from Amit Patel. UPI Ref: 432109876543';
+                        },
+                      ),
+                      ActionChip(
+                        label: const Text('PhonePe', style: TextStyle(fontSize: 11)),
+                        onPressed: () {
+                          controller.text = 'Payment of ₹120 received from Priya Shah. Txn ID: 498765432109';
+                        },
+                      ),
+                      ActionChip(
+                        label: const Text('Bank SMS', style: TextStyle(fontSize: 11)),
+                        onPressed: () {
+                          controller.text = 'A/c *1234 credited by INR 200.00 on 29-Nov by UPI/412389123456/Karan';
+                        },
+                      ),
+                    ],
+                  ),
+                ],
+              ),
+            ),
+            actions: [
+              TextButton(
+                onPressed: () => Navigator.pop(ctx),
+                child: const Text('Cancel'),
+              ),
+              ElevatedButton(
+                onPressed: () async {
+                  Navigator.pop(ctx);
+                  final text = controller.text.trim();
+                  if (text.isEmpty) return;
+
+                  final res = await UpiNotificationParserService.instance.handleIncomingNotificationText(text);
+                  if (context.mounted) {
+                    final isSuccess = res['success'] == true;
+                    final isMatched = res['matched'] == true;
+                    final msg = res['message'] ?? (isMatched ? 'Payment auto-verified!' : 'Processed');
+                    showDialog(
+                      context: context,
+                      builder: (infoCtx) => AlertDialog(
+                        title: Row(
+                          children: [
+                            Icon(
+                              isMatched ? Icons.check_circle : (isSuccess ? Icons.info : Icons.error),
+                              color: isMatched ? Colors.green : (isSuccess ? Colors.blue : Colors.red),
+                            ),
+                            const SizedBox(width: 8),
+                            Text(isMatched ? 'Order Auto-Verified!' : 'Result'),
+                          ],
+                        ),
+                        content: Text(msg),
+                        actions: [
+                          TextButton(
+                            onPressed: () => Navigator.pop(infoCtx),
+                            child: const Text('OK'),
+                          ),
+                        ],
+                      ),
+                    );
+                  }
+                },
+                child: const Text('Process'),
+              ),
+            ],
+          );
+        },
       ),
     );
   }

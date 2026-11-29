@@ -4,6 +4,8 @@ import '../../core/localization/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/admin_provider.dart';
 import '../../providers/auth_provider.dart';
+import '../../widgets/loading_dialog.dart';
+import '../auth/login_screen.dart';
 
 class AdminHomeScreen extends StatefulWidget {
   const AdminHomeScreen({super.key});
@@ -278,7 +280,15 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                 ListTile(
                   leading: const Icon(Icons.logout, color: Colors.red),
                   title: Text(l10n.translate('logout'), style: const TextStyle(color: Colors.red)),
-                  onTap: () => auth.logout(),
+                  onTap: () async {
+                    await auth.logout();
+                    if (context.mounted) {
+                      Navigator.of(context).pushAndRemoveUntil(
+                        MaterialPageRoute(builder: (_) => const LoginScreen()),
+                        (route) => false,
+                      );
+                    }
+                  },
                 ),
               ],
             ),
@@ -385,7 +395,14 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                   Expanded(
                     child: ElevatedButton.icon(
                       style: ElevatedButton.styleFrom(backgroundColor: AppTheme.accentGreen),
-                      onPressed: () => admin.approveRestaurant(rest['id'], verifyUpi: true),
+                      onPressed: () async {
+                        LoadingDialog.show(context, message: 'Approving restaurant...');
+                        try {
+                          await admin.approveRestaurant(rest['id'], verifyUpi: true);
+                        } finally {
+                          if (context.mounted) LoadingDialog.hide(context);
+                        }
+                      },
                       icon: const Icon(Icons.check, size: 16),
                       label: const Text('Approve Restaurant', style: TextStyle(fontSize: 12)),
                     ),
@@ -393,13 +410,27 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                 else if (isApproved)
                   OutlinedButton(
                     style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
-                    onPressed: () => admin.updateRestaurantStatus(rest['id'], 'suspended'),
+                    onPressed: () async {
+                      LoadingDialog.show(context, message: 'Updating status...');
+                      try {
+                        await admin.updateRestaurantStatus(rest['id'], 'suspended');
+                      } finally {
+                        if (context.mounted) LoadingDialog.hide(context);
+                      }
+                    },
                     child: const Text('Suspend', style: TextStyle(fontSize: 12)),
                   ),
                 const SizedBox(width: 8),
                 if (hasUpi && !isUpiVerified)
                   OutlinedButton(
-                    onPressed: () => admin.verifyUpi(rest['id'], 'verified'),
+                    onPressed: () async {
+                      LoadingDialog.show(context, message: 'Verifying UPI...');
+                      try {
+                        await admin.verifyUpi(rest['id'], 'verified');
+                      } finally {
+                        if (context.mounted) LoadingDialog.hide(context);
+                      }
+                    },
                     child: const Text('Verify UPI', style: TextStyle(fontSize: 12)),
                   ),
               ],

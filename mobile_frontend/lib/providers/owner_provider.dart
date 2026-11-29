@@ -19,6 +19,8 @@ class OwnerProvider extends ChangeNotifier {
 
   bool get isLoading => _isLoading;
   Map<String, dynamic>? get restaurant => _restaurant;
+  bool get isAutoUpiVerificationEnabled =>
+      _restaurant?['auto_upi_verification_enabled'] == true;
   List<dynamic> get catalogue => _catalogue;
   List<dynamic> get templates => _templates;
   List<dynamic> get menus => _menus;
@@ -316,6 +318,25 @@ class OwnerProvider extends ChangeNotifier {
     }
   }
 
+  // Delete Draft Daily Menu
+  Future<bool> deleteDailyMenuDraft(dynamic menuId) async {
+    final id = _toInt(menuId);
+    _isLoading = true;
+    notifyListeners();
+    try {
+      final res = await ApiService.delete('${ApiConstants.ownerMenus}/$id');
+      if (res['success'] == true) {
+        _menus.removeWhere((m) => _toInt(m['id']) == id);
+        await loadMenus();
+        return true;
+      }
+      return false;
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
   // Update Daily Menu
   Future<void> updateDailyMenu(
     dynamic menuId, {
@@ -362,6 +383,7 @@ class OwnerProvider extends ChangeNotifier {
   Future<void> createFoodItem({
     required String name,
     required double price,
+    int pieces = 1,
     String? description,
   }) async {
     _isLoading = true;
@@ -372,6 +394,7 @@ class OwnerProvider extends ChangeNotifier {
         {
           'name_en': name,
           'price': price,
+          'pieces': pieces > 0 ? pieces : 1,
           if (description != null) 'description_en': description,
         },
       );
@@ -391,6 +414,7 @@ class OwnerProvider extends ChangeNotifier {
     dynamic itemId, {
     String? name,
     double? price,
+    int? pieces,
     String? description,
   }) async {
     final id = _toInt(itemId);
@@ -402,6 +426,7 @@ class OwnerProvider extends ChangeNotifier {
         {
           if (name != null) 'name_en': name,
           if (price != null) 'price': price,
+          if (pieces != null) 'pieces': pieces > 0 ? pieces : 1,
           if (description != null) 'description_en': description,
         },
       );
@@ -488,6 +513,12 @@ class OwnerProvider extends ChangeNotifier {
     return [];
   }
 
+  @visibleForTesting
+  void setMenusForTesting(List<dynamic> menus) {
+    _menus = menus;
+    notifyListeners();
+  }
+
   // Create manual order
   Future<Map<String, dynamic>> createManualOrder({
     required bool isNewCustomer,
@@ -518,6 +549,41 @@ class OwnerProvider extends ChangeNotifier {
     if (res['success'] == true) {
       await loadOrders();
       await loadDailyReports();
+    }
+    return res;
+  }
+
+  // Toggle Auto UPI verification setting
+  Future<void> setAutoUpiVerification(bool enabled) async {
+    final res = await ApiService.put(ApiConstants.ownerRestaurant, {
+      'auto_upi_verification_enabled': enabled,
+    });
+    if (res['success'] == true) {
+      if (_restaurant != null) {
+        _restaurant = Map<String, dynamic>.from(_restaurant!);
+        _restaurant!['auto_upi_verification_enabled'] = enabled;
+      }
+      notifyListeners();
+    } else {
+      throw Exception(res['message'] ?? 'Failed to update auto verification setting');
+    }
+  }
+
+  // Process incoming UPI payment notification event
+  Future<Map<String, dynamic>> sendUpiNotificationEvent({
+    required double amount,
+    String? transactionRef,
+    String? senderName,
+    String? rawText,
+  }) async {
+    final res = await ApiService.post(ApiConstants.ownerUpiNotificationEvent, {
+      'amount': amount,
+      if (transactionRef != null) 'transaction_ref': transactionRef,
+      if (senderName != null) 'sender_name': senderName,
+      if (rawText != null) 'raw_text': rawText,
+    });
+    if (res['success'] == true && res['matched'] == true) {
+      await loadOrders();
     }
     return res;
   }

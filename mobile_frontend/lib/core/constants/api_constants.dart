@@ -51,6 +51,7 @@ class ApiConstants {
   static const String ownerCustomers = '/owner/customers';
   static const String ownerManualOrder = '/owner/orders/manual';
   static const String ownerReports = '/owner/reports/daily';
+  static const String ownerUpiNotificationEvent = '/owner/upi-notification-event';
 
   // Customer endpoints
   static const String customerRestaurant = '/customer/restaurant';

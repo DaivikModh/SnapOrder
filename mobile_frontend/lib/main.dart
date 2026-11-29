@@ -10,6 +10,7 @@ import 'providers/auth_provider.dart';
 import 'providers/customer_provider.dart';
 import 'providers/owner_provider.dart';
 import 'screens/admin/admin_home_screen.dart';
+import 'screens/auth/language_selection_screen.dart';
 import 'screens/auth/login_screen.dart';
 import 'screens/customer/customer_home_screen.dart';
 import 'screens/owner/owner_home_screen.dart';
@@ -81,6 +82,10 @@ class SnapOrderApp extends StatelessWidget {
   }
 
   Widget _getInitialScreen(AuthProvider auth) {
+    if (!auth.hasCompletedLanguageSetup) {
+      return const LanguageSelectionScreen();
+    }
+
     if (!auth.isAuthenticated) {
       return const LoginScreen();
     }

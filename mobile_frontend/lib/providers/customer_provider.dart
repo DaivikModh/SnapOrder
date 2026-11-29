@@ -90,6 +90,9 @@ class CustomerProvider extends ChangeNotifier {
     notifyListeners();
     try {
       await refreshLocationState();
+      if (_locationState == LocationPermissionState.notDetermined) {
+        await requestLocationPermission();
+      }
       await Future.wait([
         loadLinkedRestaurant(),
         loadApprovedRestaurants(),
@@ -255,6 +258,38 @@ class CustomerProvider extends ChangeNotifier {
     }
   }
 
+  Future<void> updateAddress({
+    required dynamic id,
+    required String recipientName,
+    required String phone,
+    required String addressLine,
+    String? landmark,
+    String? label,
+    bool? isDefault,
+  }) async {
+    final res = await ApiService.put(
+      '${ApiConstants.customerAddresses}/$id',
+      {
+        'recipient_name': recipientName,
+        'phone': phone,
+        'address_line': addressLine,
+        'landmark': landmark,
+        if (label != null) 'label': label,
+        if (isDefault != null) 'is_default': isDefault,
+      },
+    );
+    if (res['success'] == true) {
+      await loadAddresses();
+    }
+  }
+
+  Future<void> deleteAddress(dynamic id) async {
+    final res = await ApiService.delete('${ApiConstants.customerAddresses}/$id');
+    if (res['success'] == true) {
+      await loadAddresses();
+    }
+  }
+
   // Cart operations
   void addThaliToCart(Map<String, dynamic> item, {List<Map<String, dynamic>>? adjustments}) {
     _cartThalis.add({
@@ -307,6 +342,7 @@ class CustomerProvider extends ChangeNotifier {
     required Map<String, dynamic> deliveryAddress,
     required String paymentMethod,
     String? deliveryInstructions,
+    String? transactionRef,
   }) async {
     _isLoading = true;
     notifyListeners();
@@ -335,6 +371,8 @@ class CustomerProvider extends ChangeNotifier {
           'delivery_address': deliveryAddress,
           'payment_method': paymentMethod,
           'delivery_instructions': deliveryInstructions,
+          if (transactionRef != null && transactionRef.trim().isNotEmpty)
+            'transaction_ref': transactionRef.trim(),
         },
       );
 
@@ -359,5 +397,17 @@ class CustomerProvider extends ChangeNotifier {
       }
     } catch (_) {}
     notifyListeners();
+  }
+
+  Future<Map<String, dynamic>> confirmUpiPayment(dynamic orderId, {String? transactionRef}) async {
+    final res = await ApiService.post(
+      '${ApiConstants.customerOrders}/$orderId/verify-payment',
+      {
+        if (transactionRef != null && transactionRef.trim().isNotEmpty)
+          'transaction_ref': transactionRef.trim(),
+      },
+    );
+    await loadOrders();
+    return res;
   }
 }

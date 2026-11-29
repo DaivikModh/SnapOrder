@@ -1,8 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/localization/app_localizations.dart';
+import '../../core/services/location_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/auth_provider.dart';
+import '../admin/admin_home_screen.dart';
+import '../customer/customer_home_screen.dart';
+import '../owner/owner_home_screen.dart';
 import 'register_customer_screen.dart';
 import 'register_owner_screen.dart';
 
@@ -20,6 +24,19 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _obscurePassword = true;
 
   @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) async {
+      try {
+        final state = await LocationService.instance.checkPermission();
+        if (state == LocationPermissionState.notDetermined) {
+          await LocationService.instance.requestPermission();
+        }
+      } catch (_) {}
+    });
+  }
+
+  @override
   void dispose() {
     _phoneController.dispose();
     _passwordController.dispose();
@@ -32,6 +49,26 @@ class _LoginScreenState extends State<LoginScreen> {
 
     try {
       await auth.login(_phoneController.text.trim(), _passwordController.text);
+      if (!mounted) return;
+
+      Widget destination;
+      switch (auth.role) {
+        case 'owner':
+          destination = const OwnerHomeScreen();
+          break;
+        case 'admin':
+          destination = const AdminHomeScreen();
+          break;
+        case 'customer':
+        default:
+          destination = const CustomerHomeScreen();
+          break;
+      }
+
+      Navigator.of(context).pushAndRemoveUntil(
+        MaterialPageRoute(builder: (_) => destination),
+        (route) => false,
+      );
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

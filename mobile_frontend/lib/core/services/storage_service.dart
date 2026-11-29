@@ -4,6 +4,7 @@ class StorageService {
   static const String _keyToken = 'auth_token';
   static const String _keyRole = 'user_role';
   static const String _keyLanguage = 'app_language';
+  static const String _keyLanguageSetup = 'has_completed_language_setup';
   static const String _keyUserId = 'user_id';
   static const String _keyUserName = 'user_name';
   static const String _keyUserPhone = 'user_phone';
@@ -41,6 +42,16 @@ class StorageService {
   static Future<void> setLanguage(String langCode) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyLanguage, langCode);
+  }
+
+  static Future<bool> hasCompletedLanguageSetup() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getBool(_keyLanguageSetup) ?? false;
+  }
+
+  static Future<void> setCompletedLanguageSetup(bool value) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setBool(_keyLanguageSetup, value);
   }
 
   static Future<Map<String, dynamic>> getUserProfile() async {

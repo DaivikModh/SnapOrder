@@ -1,7 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../../core/localization/app_localizations.dart';
+import '../../core/services/external_launch_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/customer_provider.dart';
 
@@ -64,10 +64,8 @@ class OrderHistoryScreen extends StatelessWidget {
           ElevatedButton.icon(
             onPressed: () async {
               Navigator.pop(ctx);
-              final telUri = Uri.parse('tel:$phone');
-              if (await canLaunchUrl(telUri)) {
-                await launchUrl(telUri);
-              } else if (context.mounted) {
+              final ok = await ExternalLaunchService.launchDialer(phone);
+              if (!ok && context.mounted) {
                 ScaffoldMessenger.of(context).showSnackBar(
                   SnackBar(content: Text('Could not dial $phone')),
                 );

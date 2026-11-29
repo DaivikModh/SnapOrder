@@ -27,6 +27,7 @@ class _AddonsManagementScreenState extends State<AddonsManagementScreen> {
     final isEdit = item != null;
     final nameCtrl = TextEditingController(text: isEdit ? (item['name_en'] ?? '') : '');
     final priceCtrl = TextEditingController(text: isEdit ? '${item['price'] ?? ''}' : '');
+    final piecesCtrl = TextEditingController(text: isEdit ? '${item['pieces'] ?? 1}' : '1');
     final descCtrl = TextEditingController(text: isEdit ? (item['description_en'] ?? '') : '');
     final formKey = GlobalKey<FormState>();
 
@@ -57,6 +58,22 @@ class _AddonsManagementScreenState extends State<AddonsManagementScreen> {
               ),
               const SizedBox(height: 8),
               TextFormField(
+                controller: piecesCtrl,
+                decoration: const InputDecoration(
+                  labelText: 'Pieces (Quantity per serving)',
+                  hintText: 'e.g. 4 for 4 Rotlis, or 1 for Papad',
+                  prefixIcon: Icon(Icons.pin_outlined),
+                ),
+                keyboardType: TextInputType.number,
+                validator: (v) {
+                  if (v == null || v.trim().isEmpty) return 'Pieces is required';
+                  final n = int.tryParse(v.trim());
+                  if (n == null || n <= 0) return 'Enter a valid number of pieces (at least 1)';
+                  return null;
+                },
+              ),
+              const SizedBox(height: 8),
+              TextFormField(
                 controller: descCtrl,
                 decoration: const InputDecoration(labelText: 'Description (optional)'),
                 maxLines: 2,
@@ -74,17 +91,20 @@ class _AddonsManagementScreenState extends State<AddonsManagementScreen> {
               if (!formKey.currentState!.validate()) return;
               Navigator.pop(ctx);
               try {
+                final pieces = int.tryParse(piecesCtrl.text.trim()) ?? 1;
                 if (isEdit) {
                   await owner.updateFoodItem(
                     item['id'],
                     name: nameCtrl.text.trim(),
                     price: double.parse(priceCtrl.text.trim()),
+                    pieces: pieces,
                     description: descCtrl.text.trim().isEmpty ? null : descCtrl.text.trim(),
                   );
                 } else {
                   await owner.createFoodItem(
                     name: nameCtrl.text.trim(),
                     price: double.parse(priceCtrl.text.trim()),
+                    pieces: pieces,
                     description: descCtrl.text.trim().isEmpty ? null : descCtrl.text.trim(),
                   );
                 }
@@ -326,9 +346,17 @@ class _AddonsManagementScreenState extends State<AddonsManagementScreen> {
                                             ],
                                           ),
                                           const SizedBox(height: 2),
-                                          Text(
-                                            '₹${item['price'] ?? 0}${item['description_en'] != null && (item['description_en'] as String).isNotEmpty ? ' • ${item['description_en']}' : ''}',
-                                            style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                                          Builder(
+                                            builder: (_) {
+                                              final pieces = (item['pieces'] is int)
+                                                  ? item['pieces'] as int
+                                                  : (int.tryParse('${item['pieces']}') ?? 1);
+                                              final pieceText = pieces > 1 ? 'for $pieces pcs' : 'for 1 pc';
+                                              return Text(
+                                                '₹${item['price'] ?? 0} $pieceText${item['description_en'] != null && (item['description_en'] as String).isNotEmpty ? ' • ${item['description_en']}' : ''}',
+                                                style: TextStyle(fontSize: 12, color: Colors.grey.shade700, fontWeight: FontWeight.w500),
+                                              );
+                                            },
                                           ),
                                           const SizedBox(height: 4),
                                           Container(

@@ -11,6 +11,7 @@ class AuthProvider extends ChangeNotifier {
   Map<String, dynamic>? _user;
   Map<String, dynamic>? _restaurant;
   Locale _locale = const Locale('en');
+  bool _hasCompletedLanguageSetup = false;
 
   bool get isLoading => _isLoading;
   bool get isAuthenticated => _token != null && _token!.isNotEmpty;
@@ -18,14 +19,17 @@ class AuthProvider extends ChangeNotifier {
   Map<String, dynamic>? get user => _user;
   Map<String, dynamic>? get restaurant => _restaurant;
   Locale get locale => _locale;
+  bool get hasCompletedLanguageSetup => _hasCompletedLanguageSetup;
 
   Future<void> initSession() async {
+    _hasCompletedLanguageSetup = await StorageService.hasCompletedLanguageSetup();
     final lang = await StorageService.getLanguage();
     _locale = Locale(lang);
 
     final storedToken = await StorageService.getToken();
     final storedRole = await StorageService.getRole();
     if (storedToken != null && storedToken.isNotEmpty) {
+      _hasCompletedLanguageSetup = true;
       _token = storedToken;
       _role = storedRole;
       try {
@@ -58,6 +62,13 @@ class AuthProvider extends ChangeNotifier {
         await ApiService.put(ApiConstants.updateProfile, {'preferred_language': langCode});
       } catch (_) {}
     }
+    notifyListeners();
+  }
+
+  Future<void> completeLanguageSetup(String langCode) async {
+    await setLanguage(langCode);
+    _hasCompletedLanguageSetup = true;
+    await StorageService.setCompletedLanguageSetup(true);
     notifyListeners();
   }
 
@@ -173,6 +184,7 @@ class AuthProvider extends ChangeNotifier {
     String? restaurantAddress,
     String? upiId,
     String? upiAccountType,
+    bool autoUpiVerificationEnabled = false,
     String? avatarUrl,
   }) async {
     _isLoading = true;
@@ -191,6 +203,7 @@ class AuthProvider extends ChangeNotifier {
           'restaurant_address': restaurantAddress,
           'upi_id': upiId,
           'upi_account_type': upiAccountType,
+          'auto_upi_verification_enabled': autoUpiVerificationEnabled,
           if (avatarUrl != null) 'avatar_url': avatarUrl,
         },
         withAuth: false,
