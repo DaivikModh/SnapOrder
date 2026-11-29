@@ -1,23 +1,33 @@
-import 'package:flutter/foundation.dart';
-
 class ApiConstants {
-  // Configurable base URL: Pass via --dart-define=API_URL=http://<host>:<port>/api
-  // Defaults to 10.0.2.2 for Android emulator, 127.0.0.1 for web and desktop
-  static const String _configuredBaseUrl = String.fromEnvironment('API_URL', defaultValue: '');
+  // Production backend hosted on Render
+  static const String defaultHost = 'https://api-snaporder.onrender.com';
+  static const String defaultBaseUrl = '$defaultHost/api';
+
+  // Configurable base URL: Defaults to Render production backend.
+  // Can be overridden if needed via --dart-define=API_URL=http://<host>:<port>/api
+  static const String _configuredBaseUrl = String.fromEnvironment('API_URL', defaultValue: defaultBaseUrl);
 
   static String get baseUrl {
-    if (_configuredBaseUrl.isNotEmpty) {
-      return _configuredBaseUrl.endsWith('/')
-          ? _configuredBaseUrl.substring(0, _configuredBaseUrl.length - 1)
-          : _configuredBaseUrl;
+    final url = _configuredBaseUrl.isNotEmpty ? _configuredBaseUrl : defaultBaseUrl;
+    return url.endsWith('/') ? url.substring(0, url.length - 1) : url;
+  }
+
+  // Root host for static assets like /uploads
+  static String get serverHost {
+    final base = baseUrl;
+    if (base.endsWith('/api')) {
+      return base.substring(0, base.length - 4);
     }
-    if (kIsWeb) {
-      return 'http://127.0.0.1:3000/api';
-    } else if (defaultTargetPlatform == TargetPlatform.android) {
-      return 'http://10.0.2.2:3000/api';
-    } else {
-      return 'http://127.0.0.1:3000/api';
-    }
+    return base;
+  }
+
+  // Helper to format full image/asset URL from relative path
+  static String formatImageUrl(String? path) {
+    if (path == null || path.isEmpty) return '';
+    if (path.startsWith('http://') || path.startsWith('https://')) return path;
+    final base = serverHost;
+    final cleanPath = path.startsWith('/') ? path : '/$path';
+    return '$base$cleanPath';
   }
 
   // Auth endpoints

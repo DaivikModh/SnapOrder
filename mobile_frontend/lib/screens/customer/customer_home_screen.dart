@@ -618,7 +618,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                   radius: 30,
                   backgroundColor: AppTheme.primaryOrange.withValues(alpha: 0.15),
                   backgroundImage: auth.user?['avatar_url'] != null
-                      ? NetworkImage('${ApiConstants.baseUrl}${auth.user!['avatar_url']}')
+                      ? NetworkImage(ApiConstants.formatImageUrl(auth.user!['avatar_url']))
                       : null,
                   child: auth.user?['avatar_url'] == null
                       ? const Icon(Icons.person, size: 36, color: AppTheme.primaryOrange)

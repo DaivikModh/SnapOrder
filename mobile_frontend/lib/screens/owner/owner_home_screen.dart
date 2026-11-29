@@ -105,7 +105,7 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
                         radius: 28,
                         backgroundColor: AppTheme.primaryOrange.withValues(alpha: 0.15),
                         backgroundImage: auth.user?['avatar_url'] != null
-                            ? NetworkImage('${ApiConstants.baseUrl}${auth.user!['avatar_url']}')
+                            ? NetworkImage(ApiConstants.formatImageUrl(auth.user!['avatar_url']))
                             : null,
                         child: auth.user?['avatar_url'] == null
                             ? const Icon(Icons.storefront, size: 32, color: AppTheme.primaryOrange)
