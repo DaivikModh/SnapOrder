@@ -279,14 +279,6 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
                       }
                     },
                   ),
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-                    child: OutlinedButton.icon(
-                      icon: const Icon(Icons.bug_report_outlined, size: 18),
-                      label: const Text('Test Notification Parser / Simulator', style: TextStyle(fontSize: 13)),
-                      onPressed: () => _showNotificationSimulatorDialog(context, owner),
-                    ),
-                  ),
                 ],
               ),
             ),
@@ -332,119 +324,6 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
             },
           ),
         ],
-      ),
-    );
-  }
-
-  void _showNotificationSimulatorDialog(BuildContext context, OwnerProvider owner) {
-    final controller = TextEditingController(
-      text: 'Received ₹120.00 from Customer Rahul. UPI Ref 432198765432',
-    );
-    showDialog(
-      context: context,
-      builder: (ctx) => StatefulBuilder(
-        builder: (ctx, setDialogState) {
-          return AlertDialog(
-            title: const Row(
-              children: [
-                Icon(Icons.mark_email_read_outlined, color: AppTheme.primaryOrange),
-                SizedBox(width: 8),
-                Text('Test Notification Event', style: TextStyle(fontSize: 16)),
-              ],
-            ),
-            content: SingleChildScrollView(
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Text(
-                    'Simulate an incoming UPI/Bank notification to test parser and auto-order matching:',
-                    style: TextStyle(fontSize: 13, color: Colors.grey),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: controller,
-                    maxLines: 3,
-                    decoration: const InputDecoration(
-                      labelText: 'Notification Text',
-                      border: OutlineInputBorder(),
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  const Text('Quick Samples:', style: TextStyle(fontSize: 12, fontWeight: FontWeight.bold)),
-                  const SizedBox(height: 6),
-                  Wrap(
-                    spacing: 6,
-                    runSpacing: 6,
-                    children: [
-                      ActionChip(
-                        label: const Text('Google Pay', style: TextStyle(fontSize: 11)),
-                        onPressed: () {
-                          controller.text = 'Received ₹150.00 from Amit Patel. UPI Ref: 432109876543';
-                        },
-                      ),
-                      ActionChip(
-                        label: const Text('PhonePe', style: TextStyle(fontSize: 11)),
-                        onPressed: () {
-                          controller.text = 'Payment of ₹120 received from Priya Shah. Txn ID: 498765432109';
-                        },
-                      ),
-                      ActionChip(
-                        label: const Text('Bank SMS', style: TextStyle(fontSize: 11)),
-                        onPressed: () {
-                          controller.text = 'A/c *1234 credited by INR 200.00 on 29-Nov by UPI/412389123456/Karan';
-                        },
-                      ),
-                    ],
-                  ),
-                ],
-              ),
-            ),
-            actions: [
-              TextButton(
-                onPressed: () => Navigator.pop(ctx),
-                child: const Text('Cancel'),
-              ),
-              ElevatedButton(
-                onPressed: () async {
-                  Navigator.pop(ctx);
-                  final text = controller.text.trim();
-                  if (text.isEmpty) return;
-
-                  final res = await UpiNotificationParserService.instance.handleIncomingNotificationText(text);
-                  if (context.mounted) {
-                    final isSuccess = res['success'] == true;
-                    final isMatched = res['matched'] == true;
-                    final msg = res['message'] ?? (isMatched ? 'Payment auto-verified!' : 'Processed');
-                    showDialog(
-                      context: context,
-                      builder: (infoCtx) => AlertDialog(
-                        title: Row(
-                          children: [
-                            Icon(
-                              isMatched ? Icons.check_circle : (isSuccess ? Icons.info : Icons.error),
-                              color: isMatched ? Colors.green : (isSuccess ? Colors.blue : Colors.red),
-                            ),
-                            const SizedBox(width: 8),
-                            Text(isMatched ? 'Order Auto-Verified!' : 'Result'),
-                          ],
-                        ),
-                        content: Text(msg),
-                        actions: [
-                          TextButton(
-                            onPressed: () => Navigator.pop(infoCtx),
-                            child: const Text('OK'),
-                          ),
-                        ],
-                      ),
-                    );
-                  }
-                },
-                child: const Text('Process'),
-              ),
-            ],
-          );
-        },
       ),
     );
   }

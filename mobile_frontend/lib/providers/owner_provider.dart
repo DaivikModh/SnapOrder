@@ -559,10 +559,11 @@ class OwnerProvider extends ChangeNotifier {
       'auto_upi_verification_enabled': enabled,
     });
     if (res['success'] == true) {
-      if (_restaurant != null) {
-        _restaurant = Map<String, dynamic>.from(_restaurant!);
-        _restaurant!['auto_upi_verification_enabled'] = enabled;
-      }
+      final base = res['restaurant'] is Map<String, dynamic>
+          ? res['restaurant'] as Map<String, dynamic>
+          : (_restaurant ?? {});
+      _restaurant = Map<String, dynamic>.from(base);
+      _restaurant!['auto_upi_verification_enabled'] = enabled;
       notifyListeners();
     } else {
       throw Exception(res['message'] ?? 'Failed to update auto verification setting');
