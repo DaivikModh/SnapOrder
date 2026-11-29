@@ -62,6 +62,10 @@ const OwnerController = {
         updates.push(`upi_account_type = $${idx++}`);
         values.push(upi_account_type || null);
       }
+      if (req.body.auto_upi_verification_enabled !== undefined) {
+        updates.push(`auto_upi_verification_enabled = $${idx++}`);
+        values.push(Boolean(req.body.auto_upi_verification_enabled));
+      }
 
       if (updates.length === 0) {
         return res.json({ success: true, restaurant: req.restaurant });
@@ -162,23 +166,26 @@ const OwnerController = {
   createFoodItem: async (req, res) => {
     const client = await db.getClient();
     try {
-      const { name_en, description_en, category_id, price, is_visible, is_available, photo_url, translations } = req.body;
+      const { name_en, description_en, category_id, price, pieces, is_visible, is_available, photo_url, translations } = req.body;
 
       if (!name_en) {
         return res.status(400).json({ success: false, message: "Item name in English is required" });
       }
 
+      const numPieces = parseInt(pieces, 10) > 0 ? parseInt(pieces, 10) : 1;
+
       await client.query("BEGIN");
 
       const itemRes = await client.query(
-        `INSERT INTO food_items (restaurant_id, category_id, name_en, description_en, price, is_visible, is_available, photo_url)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+        `INSERT INTO food_items (restaurant_id, category_id, name_en, description_en, price, pieces, is_visible, is_available, photo_url)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
         [
           req.restaurant.id,
           category_id || null,
           name_en.trim(),
           description_en ? description_en.trim() : null,
           parseFloat(price) || 0,
+          numPieces,
           is_visible !== false,
           is_available !== false,
           photo_url ? photo_url.trim() : null,
@@ -220,7 +227,7 @@ const OwnerController = {
     const client = await db.getClient();
     try {
       const { id } = req.params;
-      const { name_en, description_en, category_id, price, is_visible, is_available, photo_url, translations } = req.body;
+      const { name_en, description_en, category_id, price, pieces, is_visible, is_available, photo_url, translations } = req.body;
 
       await client.query("BEGIN");
 
@@ -243,6 +250,11 @@ const OwnerController = {
       if (price !== undefined) {
         updates.push(`price = $${idx++}`);
         values.push(parseFloat(price) || 0);
+      }
+      if (pieces !== undefined) {
+        const numPieces = parseInt(pieces, 10) > 0 ? parseInt(pieces, 10) : 1;
+        updates.push(`pieces = $${idx++}`);
+        values.push(numPieces);
       }
       if (is_visible !== undefined) {
         updates.push(`is_visible = $${idx++}`);
@@ -1135,6 +1147,88 @@ const OwnerController = {
     }
   },
 
+  deleteDailyMenuDraft: async (req, res) => {
+    const client = await db.getClient();
+    try {
+      const { id } = req.params;
+
+      await client.query("BEGIN");
+
+      // Verify menu belongs to this restaurant
+      const checkRes = await client.query(
+        "SELECT * FROM daily_menus WHERE id = $1 AND restaurant_id = $2",
+        [id, req.restaurant.id]
+      );
+
+      if (checkRes.rowCount === 0) {
+        await client.query("ROLLBACK");
+        return res.status(404).json({ success: false, message: "Daily menu not found" });
+      }
+
+      const menu = checkRes.rows[0];
+      if (menu.status !== "draft") {
+        await client.query("ROLLBACK");
+        return res.status(400).json({
+          success: false,
+          message: "Only draft menus can be deleted",
+        });
+      }
+
+      // Check if any orders have been placed referencing this menu
+      const orderCheck = await client.query(
+        `SELECT 1 FROM order_items oi
+         JOIN daily_menu_items dmi ON dmi.id = oi.daily_menu_item_id
+         WHERE dmi.daily_menu_id = $1 LIMIT 1`,
+        [id]
+      );
+
+      if (orderCheck.rowCount > 0) {
+        await client.query("ROLLBACK");
+        return res.status(400).json({
+          success: false,
+          message: "Cannot delete a menu that has associated orders",
+        });
+      }
+
+      // 1. Delete modification rules for this menu's items
+      await client.query(
+        `DELETE FROM daily_menu_modification_rules
+         WHERE daily_menu_item_id IN (SELECT id FROM daily_menu_items WHERE daily_menu_id = $1)`,
+        [id]
+      );
+
+      // 2. Delete components for this menu's items
+      await client.query(
+        `DELETE FROM daily_menu_item_components
+         WHERE daily_menu_item_id IN (SELECT id FROM daily_menu_items WHERE daily_menu_id = $1)`,
+        [id]
+      );
+
+      // 3. Delete translations
+      await client.query(
+        `DELETE FROM content_translations
+         WHERE content_type = 'daily_menu_item'
+           AND content_id IN (SELECT id FROM daily_menu_items WHERE daily_menu_id = $1)`,
+        [id]
+      );
+
+      // 4. Delete daily_menu_items
+      await client.query("DELETE FROM daily_menu_items WHERE daily_menu_id = $1", [id]);
+
+      // 5. Delete daily_menu
+      await client.query("DELETE FROM daily_menus WHERE id = $1", [id]);
+
+      await client.query("COMMIT");
+      return res.json({ success: true, message: "Draft menu deleted successfully" });
+    } catch (error) {
+      await client.query("ROLLBACK");
+      console.error("Owner deleteDailyMenuDraft error:", error);
+      return res.status(500).json({ success: false, message: "Error deleting draft menu" });
+    } finally {
+      client.release();
+    }
+  },
+
   // Get daily menu by ID
   getDailyMenuById: async (req, res) => {
     try {
@@ -1545,6 +1639,102 @@ const OwnerController = {
     } catch (error) {
       console.error("Owner deliverOnlineOrder error:", error);
       return res.status(500).json({ success: false, message: "Error marking order delivered" });
+    }
+  },
+
+  // Automatic UPI payment verification from notification listener
+  processUpiNotificationEvent: async (req, res) => {
+    const client = await db.getClient();
+    try {
+      const { amount, transaction_ref, sender_name, raw_text } = req.body;
+      const numAmount = parseFloat(amount);
+
+      if (isNaN(numAmount) || numAmount <= 0) {
+        return res.status(400).json({ success: false, message: "Valid positive amount is required" });
+      }
+
+      // Check if auto-verification is enabled for this restaurant
+      if (!req.restaurant.auto_upi_verification_enabled) {
+        return res.status(403).json({
+          success: false,
+          message: "Automatic UPI verification is disabled for this restaurant",
+        });
+      }
+
+      await client.query("BEGIN");
+
+      // Find candidate pending UPI payment for this restaurant matching amount
+      const cleanRef = transaction_ref ? transaction_ref.toString().trim() : null;
+
+      const pRes = await client.query(
+        `SELECT p.*, o.id as order_id, o.customer_id
+         FROM payments p
+         JOIN orders o ON o.id = p.order_id
+         WHERE o.restaurant_id = $1
+           AND p.payment_method = 'upi'
+           AND p.verification_status = 'pending'
+           AND ABS(p.amount - $2) < 0.01
+         ORDER BY
+           CASE WHEN $3::text IS NOT NULL AND p.transaction_reference IS NOT NULL AND p.transaction_reference ILIKE ('%' || $3::text || '%') THEN 0 ELSE 1 END,
+           o.id DESC
+         LIMIT 1
+         FOR UPDATE`,
+        [req.restaurant.id, numAmount, cleanRef]
+      );
+
+      if (pRes.rowCount === 0) {
+        await client.query("ROLLBACK");
+        return res.json({
+          success: true,
+          matched: false,
+          message: `Notification event received for ₹${numAmount.toFixed(2)}, but no matching pending UPI order was found.`,
+        });
+      }
+
+      const payment = pRes.rows[0];
+
+      const note = `Auto-verified via device notification listener${cleanRef ? ` (UTR: ${cleanRef})` : ""}${sender_name ? ` from ${sender_name}` : ""}`;
+
+      const updatedP = await client.query(
+        `UPDATE payments 
+         SET verification_status = 'verified',
+             payment_status = 'paid',
+             transaction_reference = COALESCE($1, transaction_reference),
+             verified_by = $2,
+             verified_at = NOW(),
+             verification_note = $3,
+             updated_at = NOW()
+         WHERE id = $4
+         RETURNING *`,
+        [cleanRef, req.user.id, note, payment.id]
+      );
+
+      await client.query(
+        `INSERT INTO audit_events (actor_user_id, restaurant_id, event_type, entity_type, entity_id, details)
+         VALUES ($1, $2, 'upi_payment_auto_verified_by_listener', 'payment', $3, $4)`,
+        [
+          req.user.id,
+          req.restaurant.id,
+          payment.id,
+          JSON.stringify({ amount: numAmount, transaction_ref: cleanRef, sender_name, raw_text }),
+        ]
+      );
+
+      await client.query("COMMIT");
+
+      return res.json({
+        success: true,
+        matched: true,
+        order_id: payment.order_id,
+        message: `Order #${payment.order_id} (₹${numAmount.toFixed(2)}) auto-verified successfully!`,
+        payment: updatedP.rows[0],
+      });
+    } catch (error) {
+      await client.query("ROLLBACK");
+      console.error("Owner processUpiNotificationEvent error:", error);
+      return res.status(500).json({ success: false, message: "Error processing notification event" });
+    } finally {
+      client.release();
     }
   },
 
@@ -2016,12 +2206,14 @@ const OwnerController = {
           const unitPrice = parseFloat(fi.price);
           const lineSubtotal = unitPrice * qty;
           calculatedSubtotal += lineSubtotal;
+          const fiPieces = parseInt(fi.pieces, 10) > 0 ? parseInt(fi.pieces, 10) : 1;
+          const nameSnapshot = fiPieces > 1 ? `${fi.name_en} (${fiPieces} pcs)` : fi.name_en;
 
           orderItemsToInsert.push({
             item_type: "extra_item",
             daily_menu_item_id: null,
             food_item_id: fi.id,
-            item_name_snapshot: fi.name_en,
+            item_name_snapshot: nameSnapshot,
             quantity: qty,
             unit_price: unitPrice,
             subtotal: lineSubtotal,

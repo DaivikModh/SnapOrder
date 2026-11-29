@@ -155,6 +155,133 @@ const CustomerController = {
     }
   },
 
+  updateAddress: async (req, res) => {
+    const client = await db.getClient();
+    try {
+      const addressId = parseInt(req.params.id, 10);
+      if (isNaN(addressId)) {
+        return res.status(400).json({ success: false, message: "Invalid address ID" });
+      }
+
+      const { label, recipient_name, phone, address_line, landmark, latitude, longitude, is_default } = req.body;
+
+      if (!recipient_name || !phone || !address_line) {
+        return res.status(400).json({
+          success: false,
+          message: "Recipient name, phone number, and address line are required",
+        });
+      }
+
+      await client.query("BEGIN");
+
+      // Verify ownership
+      const existingRes = await client.query(
+        "SELECT * FROM customer_addresses WHERE id = $1 AND customer_id = $2",
+        [addressId, req.user.id]
+      );
+
+      if (existingRes.rowCount === 0) {
+        await client.query("ROLLBACK");
+        return res.status(404).json({ success: false, message: "Address not found or unauthorized" });
+      }
+
+      if (is_default) {
+        await client.query(
+          "UPDATE customer_addresses SET is_default = FALSE WHERE customer_id = $1",
+          [req.user.id]
+        );
+      }
+
+      const updateRes = await client.query(
+        `UPDATE customer_addresses
+         SET label = COALESCE($1, label),
+             recipient_name = $2,
+             phone = $3,
+             address_line = $4,
+             landmark = $5,
+             latitude = COALESCE($6, latitude),
+             longitude = COALESCE($7, longitude),
+             is_default = COALESCE($8, is_default)
+         WHERE id = $9 AND customer_id = $10
+         RETURNING *`,
+        [
+          label ? label.trim() : null,
+          recipient_name.trim(),
+          phone.trim(),
+          address_line.trim(),
+          landmark ? landmark.trim() : null,
+          latitude !== undefined ? latitude : null,
+          longitude !== undefined ? longitude : null,
+          is_default !== undefined ? is_default : null,
+          addressId,
+          req.user.id,
+        ]
+      );
+
+      await client.query("COMMIT");
+      return res.json({ success: true, address: updateRes.rows[0] });
+    } catch (error) {
+      await client.query("ROLLBACK");
+      console.error("Customer updateAddress error:", error);
+      return res.status(500).json({ success: false, message: "Error updating address" });
+    } finally {
+      client.release();
+    }
+  },
+
+  deleteAddress: async (req, res) => {
+    const client = await db.getClient();
+    try {
+      const addressId = parseInt(req.params.id, 10);
+      if (isNaN(addressId)) {
+        return res.status(400).json({ success: false, message: "Invalid address ID" });
+      }
+
+      await client.query("BEGIN");
+
+      // Verify ownership
+      const existingRes = await client.query(
+        "SELECT * FROM customer_addresses WHERE id = $1 AND customer_id = $2",
+        [addressId, req.user.id]
+      );
+
+      if (existingRes.rowCount === 0) {
+        await client.query("ROLLBACK");
+        return res.status(404).json({ success: false, message: "Address not found or unauthorized" });
+      }
+
+      const wasDefault = existingRes.rows[0].is_default;
+
+      await client.query(
+        "DELETE FROM customer_addresses WHERE id = $1 AND customer_id = $2",
+        [addressId, req.user.id]
+      );
+
+      // If deleted address was default, promote the newest remaining address to default
+      if (wasDefault) {
+        const remainingRes = await client.query(
+          "SELECT id FROM customer_addresses WHERE customer_id = $1 ORDER BY id DESC LIMIT 1",
+          [req.user.id]
+        );
+        if (remainingRes.rowCount > 0) {
+          await client.query(
+            "UPDATE customer_addresses SET is_default = TRUE WHERE id = $1",
+            [remainingRes.rows[0].id]
+          );
+        }
+      }
+
+      await client.query("COMMIT");
+      return res.json({ success: true, message: "Address deleted successfully" });
+    } catch (error) {
+      await client.query("ROLLBACK");
+      console.error("Customer deleteAddress error:", error);
+      return res.status(500).json({ success: false, message: "Error deleting address" });
+    } finally {
+      client.release();
+    }
+  },
+
   // 3. Today's Menu
   getTodayMenu: async (req, res) => {
     try {
@@ -329,6 +456,7 @@ const CustomerController = {
         delivery_address, // object: { recipient_name, phone, address_line, landmark, latitude, longitude }
         delivery_instructions,
         payment_method, // 'cash' or 'upi'
+        transaction_ref, // optional UPI transaction reference / UTR
       } = req.body;
 
       if (!payment_method || !["cash", "upi"].includes(payment_method)) {
@@ -485,12 +613,14 @@ const CustomerController = {
           const unitPrice = parseFloat(fi.price);
           const lineSubtotal = unitPrice * qty;
           calculatedSubtotal += lineSubtotal;
+          const fiPieces = parseInt(fi.pieces, 10) > 0 ? parseInt(fi.pieces, 10) : 1;
+          const nameSnapshot = fiPieces > 1 ? `${fi.name_en} (${fiPieces} pcs)` : fi.name_en;
 
           orderItemsToInsert.push({
             item_type: "extra_item",
             daily_menu_item_id: null,
             food_item_id: fi.id,
-            item_name_snapshot: fi.name_en,
+            item_name_snapshot: nameSnapshot,
             quantity: qty,
             unit_price: unitPrice,
             subtotal: lineSubtotal,
@@ -569,9 +699,9 @@ const CustomerController = {
       } else {
         const pRes = await client.query(
           `INSERT INTO payments 
-            (order_id, payment_method, payment_status, verification_status, amount, provider_name)
-           VALUES ($1, 'upi', 'pending', 'pending', $2, 'Direct UPI') RETURNING *`,
-          [order.id, totalAmount]
+            (order_id, payment_method, payment_status, verification_status, amount, provider_name, transaction_reference)
+           VALUES ($1, 'upi', 'pending', 'pending', $2, 'Direct UPI', $3) RETURNING *`,
+          [order.id, totalAmount, transaction_ref ? transaction_ref.trim() : null]
         );
         paymentRecord = pRes.rows[0];
       }
@@ -690,6 +820,38 @@ const CustomerController = {
     } catch (error) {
       console.error("Customer getOrderById error:", error);
       return res.status(500).json({ success: false, message: "Error fetching order details" });
+    }
+  },
+
+  confirmUpiPayment: async (req, res) => {
+    try {
+      const orderId = parseInt(req.params.id, 10);
+      const { transaction_ref } = req.body;
+
+      const orderRes = await db.query(
+        "SELECT * FROM orders WHERE id = $1 AND customer_id = $2",
+        [orderId, req.user.id]
+      );
+
+      if (orderRes.rowCount === 0) {
+        return res.status(404).json({ success: false, message: "Order not found" });
+      }
+
+      await db.query(
+        `UPDATE payments
+         SET transaction_reference = COALESCE($1, transaction_reference),
+             updated_at = NOW()
+         WHERE order_id = $2 AND payment_method = 'upi'`,
+        [transaction_ref ? transaction_ref.trim() : null, orderId]
+      );
+
+      return res.json({
+        success: true,
+        message: "Payment reference submitted successfully",
+      });
+    } catch (error) {
+      console.error("Customer confirmUpiPayment error:", error);
+      return res.status(500).json({ success: false, message: "Error updating payment" });
     }
   },
 };

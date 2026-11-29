@@ -3,16 +3,28 @@ const path = require("path");
 const { Client, Pool } = require("pg");
 require("dotenv").config({ path: path.join(__dirname, "../.env") });
 
+const isRemoteDb =
+  process.env.DB_SSL === "true" ||
+  (process.env.DB_HOST &&
+    process.env.DB_HOST !== "127.0.0.1" &&
+    process.env.DB_HOST !== "localhost");
+
 const dbConfig = {
   host: process.env.DB_HOST || "127.0.0.1",
   port: parseInt(process.env.DB_PORT || "5432", 10),
   user: process.env.DB_USER || "postgres",
   password: process.env.DB_PASSWORD || "999999",
+  ssl: isRemoteDb ? { rejectUnauthorized: false } : false,
 };
 
 const targetDbName = process.env.DB_NAME || "tiffin_db";
 
 async function ensureDatabaseExists() {
+  if (isRemoteDb) {
+    console.log(`Connecting to remote database "${targetDbName}". Skipping CREATE DATABASE check.`);
+    return;
+  }
+
   const rootClient = new Client({
     ...dbConfig,
     database: "postgres",

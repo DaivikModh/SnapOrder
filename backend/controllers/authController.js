@@ -107,6 +107,7 @@ const AuthController = {
         upi_id,
         upi_account_type,
         avatar_url,
+        auto_upi_verification_enabled,
       } = req.body;
 
       if (!name || !phone || !password || !restaurant_name || !restaurant_phone) {
@@ -146,8 +147,8 @@ const AuthController = {
 
       const restRes = await client.query(
         `INSERT INTO restaurants 
-          (owner_id, name, address, contact_phone, approval_status, upi_id, upi_account_type, upi_verification_status)
-         VALUES ($1, $2, $3, $4, 'pending', $5, $6, 'pending')
+          (owner_id, name, address, contact_phone, approval_status, upi_id, upi_account_type, upi_verification_status, auto_upi_verification_enabled)
+         VALUES ($1, $2, $3, $4, 'pending', $5, $6, 'pending', $7)
          RETURNING *`,
         [
           user.id,
@@ -156,6 +157,7 @@ const AuthController = {
           restaurant_phone.trim(),
           upi_id ? upi_id.trim() : null,
           upi_account_type || null,
+          Boolean(auto_upi_verification_enabled),
         ]
       );
       const restaurant = restRes.rows[0];

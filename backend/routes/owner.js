@@ -46,6 +46,7 @@ router.post("/menus/draft", OwnerController.createDailyMenuDraft);
 router.put("/menus/:id", OwnerController.updateDailyMenu);
 router.post("/menus/:id/publish", OwnerController.publishDailyMenu);
 router.post("/menus/:id/unpublish", OwnerController.unpublishDailyMenu);
+router.delete("/menus/:id", OwnerController.deleteDailyMenuDraft);
 
 // Customers
 router.get("/customers", OwnerController.getCustomers);
@@ -56,6 +57,7 @@ router.post("/orders/manual", OwnerController.createManualOrder);
 router.post("/orders/:id/deliver-cod", OwnerController.deliverCodOrder);
 router.post("/orders/:id/deliver", OwnerController.deliverOnlineOrder);
 router.post("/orders/:id/verify-upi", OwnerController.verifyUpiPayment);
+router.post("/upi-notification-event", OwnerController.processUpiNotificationEvent);
 router.post("/orders/:id/cancel", OwnerController.cancelOrder);
 router.post("/orders/:id/revive", OwnerController.reviveOrder);
 

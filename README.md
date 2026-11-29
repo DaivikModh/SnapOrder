@@ -52,21 +52,10 @@ flutter run
 
 ---
 
-## 👥 Seeded Test Accounts
-
-The seed script and migrations create ready-to-test accounts for all three roles:
-
-| Role | Details |
-| :--- | :--- |
-| **Platform Admin** | Created via database migration `013_admin_user.sql` (Role: `admin`) |
-| **Restaurant Owner** | Annapurna Tiffin Service (`9876543211` / `ownerpassword`) |
-| **Customer** | Linked to Annapurna Tiffin Service (`9876543212` / `customerpassword`) |
-
----
-
 ## 🏗 Architecture & Key Features
 
 ### 1. Unified Multi-Role Flutter Client
+
 - Single shared codebase with role-scoped screens and backend authorization guards.
 - Dynamic switching between:
   - **Customer Screen**: Today's published Thali customization, add-ons selector, live cart subtotal calculations, Cash on Delivery & UPI checkout, order history with **Tap-to-Call restaurant** cancellation action.
@@ -74,12 +63,14 @@ The seed script and migrations create ready-to-test accounts for all three roles
   - **Admin Screen**: Restaurant onboarding review queue, Approve / Reject / Suspend actions, UPI verification, and platform-wide statistics.
 
 ### 2. Multi-Language Support (Localization)
+
 - Full support for **English (`en`)**, **Hindi (`हिन्दी`)**, and **Gujarati (`ગુજરાતી`)**.
 - Fixed interface strings localized via `AppLocalizations`.
 - Dynamic food item translations stored in PostgreSQL `content_translations` table.
 - Persistent user preference stored in `SharedPreferences` and updated in user profile.
 
 ### 3. Strict Backend Authorization & Snapshots
+
 - Authoritative pricing recalculated server-side; client totals are never blindly trusted.
 - Database transactions for order placement, item component snapshots, and payments.
 - Order and daily menu historical snapshots: subsequent menu or price changes never alter past order records.
@@ -89,6 +80,7 @@ The seed script and migrations create ready-to-test accounts for all three roles
 - Strict cancellation rule: Customers cannot cancel directly in-app; customer UI provides tap-to-call restaurant, and only the owner can cancel.
 
 ### 4. Thali Templates & Published Menu Management (Change 1)
+
 - **Multiple Reusable Thali Templates**:
   - Restaurant owners can create, configure, and maintain multiple reusable Thali templates with independent selling prices, descriptions, and component item lists (quantities, modifiability, required flags).
   - Templates can be selected as starting configurations when drafting or editing daily menus.
@@ -103,21 +95,23 @@ The seed script and migrations create ready-to-test accounts for all three roles
   - Existing historical orders and past daily menus remain intact and accessible.
   - Owners can edit and republish the menu at any time through the standard publishing workflow.
 
-
 ### 5. Daily Menu, Orders, Add-ons & History (Change 2)
 
 #### Feature 1 — Rename "Today's Published Menu" → "Today's Menu"
+
 - The owner-facing heading now reads **"Today's Menu"** (localized: `today_menu_owner` key).
 - Customer-facing `today_menu` key is unchanged.
 - All three locales (English, Hindi, Gujarati) updated.
 
 #### Feature 2 — Orders Awaiting Delivery in Today's Menu
+
 - Owner's Daily Menu screen shows all **pending orders placed today** in a dedicated "Awaiting Delivery" section.
 - Displays: Order #, customer name, total (₹), payment method & status.
 - Reuses existing `pendingOrders` getter from `OwnerProvider` — no new API endpoint required.
 - Refresh pulls updated orders from `GET /api/owner/orders`.
 
 #### Feature 3 — Owner Management of Extra Add-ons
+
 - New **"Extra Add-ons"** ListTile added to the Kitchen tab → navigates to `AddonsManagementScreen`.
 - Owners can:
   - **Add** a new add-on (name, price, description)
@@ -129,6 +123,7 @@ The seed script and migrations create ready-to-test accounts for all three roles
 - Order placement (`POST /api/customer/orders`) now also rejects invisible (`is_visible = FALSE`) add-ons with HTTP 400.
 
 #### Feature 4 — Multiple Thalis Per Restaurant Per Date
+
 - Database: Migration `009_allow_multiple_daily_menus.sql` removed `UNIQUE(restaurant_id, menu_date)` constraint on `daily_menus`.
 - Backend: `GET /api/customer/menu/today` returns all published menus for today as `menus: []` array plus a backward-compatible flat `menu.items` array combining all Thali items.
 - Order placement validates each `daily_menu_item_id` against its own published menu (not a single global menu ID).
@@ -136,6 +131,7 @@ The seed script and migrations create ready-to-test accounts for all three roles
 - "Add Another Thali" button lets owners add a second (or third, etc.) Thali for the same date.
 
 #### Feature 5 — Menu History Button & Dedicated Date-Wise History Screen
+
 - Large **"Recent Menus History"** list section removed from the owner Daily Menu screen.
 - Replaced with a compact **"Menu History"** `OutlinedButton` at the bottom.
 - Opens `MenuHistoryScreen`:
@@ -146,27 +142,30 @@ The seed script and migrations create ready-to-test accounts for all three roles
   - Scoped to the authenticated owner's restaurant
 
 #### New API Endpoints (Change 2)
-| Method | Path | Description |
-|--------|------|-------------|
-| DELETE | `/api/owner/catalogue/:id` | Soft-delete a food item/add-on |
-| PATCH  | `/api/owner/catalogue/:id/visibility` | Toggle add-on visibility |
-| GET    | `/api/owner/menus/history` | Paginated menu history (all Thalis, all dates) |
+
+| Method | Path                                  | Description                                    |
+| ------ | ------------------------------------- | ---------------------------------------------- |
+| DELETE | `/api/owner/catalogue/:id`            | Soft-delete a food item/add-on                 |
+| PATCH  | `/api/owner/catalogue/:id/visibility` | Toggle add-on visibility                       |
+| GET    | `/api/owner/menus/history`            | Paginated menu history (all Thalis, all dates) |
 
 #### New Flutter Files (Change 2)
+
 - `lib/screens/owner/addons_management_screen.dart` — full CRUD for add-ons
 - `lib/screens/owner/menu_history_screen.dart` — date-wise menu history
 - `lib/core/services/api_service.dart` — added `patch()` and `delete()` methods
 - `test/change2_test.dart` — localization tests for all Change 2 keys
 
-
 ### 6. Owner Navigation, Location Permission & Admin Seed (Change 3)
 
 #### Feature 1 — Remove Pending Orders from Owner Menu Tab
+
 - Pending and awaiting-delivery orders have been removed from the owner's **Menu** tab (`DailyMenuScreen`).
 - Orders remain fully accessible and manageable in the **Orders** / **Kitchen** area (`OwnerOrdersScreen`).
 - Menu tab is now focused exclusively on daily menu creation, drafting, editing, and publishing.
 
 #### Feature 2 — Location Permission Recovery & Restaurant Fallback
+
 - **Profile Location Recovery**:
   - The customer Profile tab now provides a functional **Enable Location** action.
   - Reflects real-time state: `Location Enabled` or `Location Not Enabled`.
@@ -180,20 +179,22 @@ The seed script and migrations create ready-to-test accounts for all three roles
   - `GET /api/customer/approved-restaurants` accepts optional `latitude` and `longitude` query params, but gracefully returns all eligible approved restaurants when coordinates are omitted.
 
 #### Feature 3 — Extra Add-ons & Thali Templates on Owner Menu Tab
+
 - The owner's **Menu** tab now features prominent navigation buttons:
   - **Extra Add-ons** (`AddonsManagementScreen`): full add-on CRUD and visibility toggles.
   - **Thali Templates** (`ThaliTemplatesScreen`): reusable Thali template builder and editor.
 - Both options remain present in the **Kitchen** tab (`owner_home_screen.dart`), operating on the same underlying screens and data without duplication.
 
 #### Feature 4 — Platform Administrator Seed Migration
+
 - Platform administrator user is created as an authoritative database entry via Migration `013_admin_user.sql`.
 - Admin password is encrypted with `bcrypt` (salt rounds = 10); plaintext is never stored in PostgreSQL.
 - Database entry is idempotent with `ON CONFLICT (phone) DO UPDATE`.
 
-
 ### 7. Dropdown Overflow Fix, Reports Date Drill-down & Timezone Persistence (Change 4)
 
 #### Feature 1 — Mobile Dropdown Overflow Fix (Select Starting Template)
+
 - Fixed horizontal pixel overflow in `daily_menu_screen.dart` when opening "Create Draft Menu" and "Edit Menu" dialogs on narrow mobile screens.
 - **Constraints**: Wrapped dialog content in `ConstrainedBox` with responsive width boundaries (`maxWidth: 400`, `minWidth: MediaQuery.of(ctx).size.width * 0.75`).
 - **Flexible Layout**: Wrapped the dropdown label in `Flexible(child: Text(..., overflow: TextOverflow.ellipsis))`.
@@ -201,6 +202,7 @@ The seed script and migrations create ready-to-test accounts for all three roles
 - **Item Truncation**: Truncated long template names cleanly with `TextOverflow.ellipsis` and `maxLines: 1`.
 
 #### Feature 2 — Owner Reports Tab: Orders for Selected Date
+
 - Enabled date drill-down in `reports_screen.dart`:
   - Interactive date selector with prominent display of selected date and a **Change Date** date-picker action.
   - Automatically fetches and displays all orders belonging to that date across **all statuses** (`pending`, `delivered`, `cancelled`).
@@ -215,21 +217,23 @@ The seed script and migrations create ready-to-test accounts for all three roles
   - Enforces strict multi-tenant isolation by `restaurant_id = req.user.restaurantId`.
 
 #### Feature 3 — Timezone Discrepancy & "Disappearing Data" Bug Fix
-- **Root Cause Analysis**: Node.js controllers were computing "today" via `new Date().toISOString().split("T")[0]`. Because India operates at `Asia/Kolkata` (UTC+05:30), between 12:00 AM midnight and 05:30 AM IST, UTC is still the *previous calendar day*. This caused menus and orders created after midnight to query against yesterday's UTC date, leading customers to see "Today's menu has not been published yet" and owners to see zero orders on page refresh.
+
+- **Root Cause Analysis**: Node.js controllers were computing "today" via `new Date().toISOString().split("T")[0]`. Because India operates at `Asia/Kolkata` (UTC+05:30), between 12:00 AM midnight and 05:30 AM IST, UTC is still the _previous calendar day_. This caused menus and orders created after midnight to query against yesterday's UTC date, leading customers to see "Today's menu has not been published yet" and owners to see zero orders on page refresh.
 - **Resolution**:
   - Replaced UTC ISO splitting with `Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date())`.
   - Updated PostgreSQL queries in customer and owner controllers to evaluate `(CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::DATE` and `(o.created_at AT TIME ZONE 'Asia/Kolkata')::DATE`.
   - Orders placed near midnight (e.g. 11:59 PM vs 12:01 AM IST) are now reliably assigned to the correct business day.
 
-
 ### 8. Standard Form Inputs, Dynamic Menu Translation, Account Avatars & Backend Dish Photos (Change 5)
 
 #### Feature 1 — Clean, Standard, Non-Animated Inputs (Flutter)
+
 - Converted all input fields across the Flutter client (`ThemeData.inputDecorationTheme`) to use `floatingLabelBehavior: FloatingLabelBehavior.always`.
 - Eliminates distracting floating label animations and border collisions when fields are filled.
 - Static, clean outlined inputs with dedicated visual states for default, focused, disabled, and error.
 
 #### Feature 2 — Dynamic Menu Item Translation (Hindi & Gujarati)
+
 - Built-in culinary translation pipeline and domain dictionary (`backend/services/translationService.js`).
 - Automatically translates and caches newly created or updated food items, thali templates, and daily menus into Hindi (`hi`) and Gujarati (`gu`) in the `content_translations` table.
 - Backend customer menu endpoint (`GET /api/customer/menu/today`) joins `content_translations` for daily menu items, components, and add-ons using the client's `Accept-Language` header or `?lang=` query param, with graceful fallback to English.
@@ -237,6 +241,7 @@ The seed script and migrations create ready-to-test accounts for all three roles
 - Customer Thali cards, component chips, and cart views dynamically render localized titles and descriptions.
 
 #### Feature 3 — Optional Profile Avatar on Account Registration
+
 - Migration `010_user_avatar_and_dish_photo.sql`: Added nullable `avatar_url` column to `users`.
 - Backend endpoint: `POST /api/auth/avatar` handles multipart image upload with `multer` into `backend/uploads/avatars/`.
   - Validates image MIME types (`image/jpeg`, `image/png`, `image/webp`) and enforces 5 MB size limit.
@@ -246,6 +251,7 @@ The seed script and migrations create ready-to-test accounts for all three roles
 - Profile screens display the saved avatar with fallback to standard initials or person icon.
 
 #### Feature 4 — Backend-Only Dish Photo Support (Zero Frontend Changes)
+
 - Migration `010_user_avatar_and_dish_photo.sql`: Added nullable `photo_url` column to `food_items`.
 - Storage directory: `backend/uploads/dishes/` exposed via static serving at `/uploads/dishes/...`.
 - Backend endpoints:
@@ -259,6 +265,7 @@ The seed script and migrations create ready-to-test accounts for all three roles
 ### 9. Change 6 — Profile-Only Logout, Android Role-Based Notifications, and Customer Active Order Banner
 
 #### Feature 1 — Profile-Only Logout Architecture
+
 - **Problem Solved**: Logout actions previously rendered in shared persistent AppBars across non-profile tabs, cluttering screens and increasing accidental sign-outs.
 - **Implementation**:
   - **Customer**: Removed Logout icon button from the main top `AppBar`. The Logout button is now exclusively located on the Customer **Profile** tab as a styled red ListTile with confirmation.
@@ -266,6 +273,7 @@ The seed script and migrations create ready-to-test accounts for all three roles
   - **Platform Administrator**: Refactored `AdminHomeScreen` into a clean two-tab view (`Directory` and `Profile`). The Directory tab features zero logout buttons in its AppBar, and the dedicated Profile tab cleanly displays admin identity, role badge, language selector, and the red Logout button.
 
 #### Feature 2 — Android Notification Alerts for Order, Menu & Approval Events
+
 - **Android Manifest & Permissions**:
   - Added `<uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>` and `<uses-permission android:name="android.permission.VIBRATE"/>` to `android/app/src/main/AndroidManifest.xml`.
   - Added high-importance Android notification channel:
@@ -294,6 +302,7 @@ The seed script and migrations create ready-to-test accounts for all three roles
   - `NotificationService.instance` in `mobile_frontend/lib/core/services/notification_service.dart` handles local notification channels, runtime permissions, background sync/polling, and in-memory alert history for testing.
 
 #### Feature 3 — Customer Homepage Bottom Active Order Banner
+
 - **Component**: Built `ActiveOrderBanner` (`mobile_frontend/lib/widgets/active_order_banner.dart`).
 - **Placement**: Anchored at the bottom of `CustomerHomeScreen`, positioned **immediately above the bottom navigation bar** (`NavigationBar`).
 - **Scroll Accessibility**: Added dynamic bottom padding (`90px`) to `_buildMenuTab` so scrollable items and add-ons are never obscured by the floating banner.
@@ -312,18 +321,21 @@ The seed script and migrations create ready-to-test accounts for all three roles
 ### 10. Change 7 — Extra Add-on Sorting, Customer Manual Order Calling, & Owner Manual Order Flow
 
 #### Feature 1 — Add-on Visibility Sorting in Owner Catalogue
+
 - **Filter Chips**: Added `All Add-ons (<count>)`, `Visible (<count>)`, and `Invisible (<count>)` choice chips at the top of `AddonsManagementScreen`.
 - **Dynamic Filtering**: Filters items in memory without screen reload or unintended database updates on filter toggle.
 - **Full Functionality Preserved**: Visibility toggle switch (`PATCH /api/owner/catalogue/:id/visibility`), dish photo uploads/deletions, editing, and deletion remain functional across all filter modes.
 - **Empty State**: Displays localized `no_addons_match_filter` message when no items match the selected visibility filter.
 
 #### Feature 2 — Customer Calling for Manual Order
+
 - **Direct Calling Card**: Prominently displayed under Today's Menu section when the customer has **no active orders** (`!cust.hasActiveOrder`) and the selected approved restaurant has a valid `contact_phone`.
 - **System Dialer Integration**: Tapping the call button invokes device phone dialer via `url_launcher` (`tel:<contact_phone>`).
 - **Safe Fallback**: Displays localized snackbar `unable_to_open_dialer` if the device cannot launch the dialer.
 - **Conditional Visibility**: Card is automatically hidden whenever `cust.hasActiveOrder == true`, preventing accidental duplicate manual orders while an active order is in progress.
 
 #### Feature 3 — Owner Manual Order Placement Flow
+
 - **Entry Point**: A prominent `FloatingActionButton` with label "Manual Order" in `OwnerOrdersScreen` navigates to `ManualOrderScreen`.
 - **Customer Dropdown with Dynamic Search**:
   - Fetches customer list via `GET /api/owner/customers` sorted alphabetically A–Z.
@@ -347,27 +359,31 @@ The seed script and migrations create ready-to-test accounts for all three roles
 ## 🗄️ Persistence Audit & Data Integrity Report
 
 ### 1. Database & Persistence Architecture
+
 - **Primary Source of Truth**: PostgreSQL 14+ (`tiffin_db`) via Node.js `pg.Pool` connection pooling (`backend/config/db.js`).
 - **No Transient or In-Memory State**: Runtime application state is never solely held in memory, mock stores, or transient global variables. All reads and writes hit PostgreSQL directly through parameterized queries and multi-statement ACID transactions (`BEGIN ... COMMIT / ROLLBACK`).
 - **Client Cache Rehydration**: Client state managed by Flutter `Provider` (`OwnerProvider`, `CustomerProvider`) pulls authoritative data on screen initialization and pull-to-refresh directly from backend REST APIs.
 
 ### 2. Entity Storage Mapping
-| Entity | Storage Medium | Source of Truth Table | Notes |
-| :--- | :--- | :--- | :--- |
-| **Users & Roles** | PostgreSQL | `users` | Passwords hashed with `bcrypt` (10 rounds). Roles: `customer`, `owner`, `admin`. Optional `avatar_url`. |
-| **Restaurants** | PostgreSQL | `restaurants` | Holds owner profile, approval status, UPI IDs, address, and coordinates. |
-| **Catalogue & Add-ons** | PostgreSQL | `food_items`, `categories` | Soft-deletable (`is_active`), toggleable customer visibility (`is_visible`), optional dish `photo_url`. |
-| **Thali Templates** | PostgreSQL | `thali_templates`, `template_components` | Independent reusable configurations; changes do not mutate past orders. |
-| **Daily Menus** | PostgreSQL | `daily_menus`, `daily_menu_items` | Date-stamped (`menu_date`), multiple thalis per date supported, published/draft status. |
-| **Orders & Items** | PostgreSQL | `orders`, `order_items` | Historical price/name snapshots preserved permanently in database. Supports online & manual guest orders (migration `012_manual_orders.sql`: nullable `customer_id`, `is_manual_order`, `order_source`, `created_by_user_id`, `guest_customer_name`, `guest_contact_phone`). |
-| **Payments** | PostgreSQL | `payments` | Tracks COD cash collection and UPI transaction references & verification timestamps. |
-| **Notifications** | PostgreSQL | `notifications` | Role-specific alerts for orders, menus, and approvals with read tracking. |
-| **Device Tokens** | PostgreSQL | `user_device_tokens` | Native Android notification registration per user. |
-| **Content Translations** | PostgreSQL | `content_translations` | Dynamic multi-lingual item translations (English, Hindi, Gujarati). |
-| **Client Session & Token** | Device Storage | `SharedPreferences` | JWT token (`token`), user role, and user language preference (`language_code`). |
+
+| Entity                     | Storage Medium | Source of Truth Table                    | Notes                                                                                                                                                                                                                                                                        |
+| :------------------------- | :------------- | :--------------------------------------- | :--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Users & Roles**          | PostgreSQL     | `users`                                  | Passwords hashed with `bcrypt` (10 rounds). Roles: `customer`, `owner`, `admin`. Optional `avatar_url`.                                                                                                                                                                      |
+| **Restaurants**            | PostgreSQL     | `restaurants`                            | Holds owner profile, approval status, UPI IDs, address, and coordinates.                                                                                                                                                                                                     |
+| **Catalogue & Add-ons**    | PostgreSQL     | `food_items`, `categories`               | Soft-deletable (`is_active`), toggleable customer visibility (`is_visible`), optional dish `photo_url`.                                                                                                                                                                      |
+| **Thali Templates**        | PostgreSQL     | `thali_templates`, `template_components` | Independent reusable configurations; changes do not mutate past orders.                                                                                                                                                                                                      |
+| **Daily Menus**            | PostgreSQL     | `daily_menus`, `daily_menu_items`        | Date-stamped (`menu_date`), multiple thalis per date supported, published/draft status.                                                                                                                                                                                      |
+| **Orders & Items**         | PostgreSQL     | `orders`, `order_items`                  | Historical price/name snapshots preserved permanently in database. Supports online & manual guest orders (migration `012_manual_orders.sql`: nullable `customer_id`, `is_manual_order`, `order_source`, `created_by_user_id`, `guest_customer_name`, `guest_contact_phone`). |
+| **Payments**               | PostgreSQL     | `payments`                               | Tracks COD cash collection and UPI transaction references & verification timestamps.                                                                                                                                                                                         |
+| **Notifications**          | PostgreSQL     | `notifications`                          | Role-specific alerts for orders, menus, and approvals with read tracking.                                                                                                                                                                                                    |
+| **Device Tokens**          | PostgreSQL     | `user_device_tokens`                     | Native Android notification registration per user.                                                                                                                                                                                                                           |
+| **Content Translations**   | PostgreSQL     | `content_translations`                   | Dynamic multi-lingual item translations (English, Hindi, Gujarati).                                                                                                                                                                                                          |
+| **Client Session & Token** | Device Storage | `SharedPreferences`                      | JWT token (`token`), user role, and user language preference (`language_code`).                                                                                                                                                                                              |
 
 ### 3. Environment Variables & Connectivity
+
 The backend requires the following environment variables configured in `backend/.env`:
+
 ```env
 PORT=3000
 DB_HOST=127.0.0.1
@@ -380,6 +396,7 @@ NODE_ENV=development
 ```
 
 ### 4. Running Migrations & Verifying Persistence
+
 1. Run ordered migrations to create tables, foreign keys, and indexes:
    ```bash
    cd backend
