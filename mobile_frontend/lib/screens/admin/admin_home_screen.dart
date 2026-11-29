@@ -196,7 +196,7 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                         ),
                         const SizedBox(height: 4),
                         Text(
-                          user['phone'] ?? '8320689607',
+                          user['phone'] ?? '',
                           style: TextStyle(fontSize: 14, color: Colors.grey.shade600),
                         ),
                         const SizedBox(height: 6),

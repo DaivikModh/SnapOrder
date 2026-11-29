@@ -1,8 +1,16 @@
 import 'package:flutter/foundation.dart';
 
 class ApiConstants {
-  // Use 10.0.2.2 for Android emulator, 127.0.0.1 for web and desktop
+  // Configurable base URL: Pass via --dart-define=API_URL=http://<host>:<port>/api
+  // Defaults to 10.0.2.2 for Android emulator, 127.0.0.1 for web and desktop
+  static const String _configuredBaseUrl = String.fromEnvironment('API_URL', defaultValue: '');
+
   static String get baseUrl {
+    if (_configuredBaseUrl.isNotEmpty) {
+      return _configuredBaseUrl.endsWith('/')
+          ? _configuredBaseUrl.substring(0, _configuredBaseUrl.length - 1)
+          : _configuredBaseUrl;
+    }
     if (kIsWeb) {
       return 'http://127.0.0.1:3000/api';
     } else if (defaultTargetPlatform == TargetPlatform.android) {

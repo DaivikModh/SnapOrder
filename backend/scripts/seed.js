@@ -26,6 +26,7 @@ async function seed() {
         order_items,
         payments,
         notifications,
+        user_device_tokens,
         audit_events,
         orders,
         daily_menu_modification_rules,
@@ -40,38 +41,15 @@ async function seed() {
         food_categories,
         customer_addresses,
         customer_profiles,
-        restaurants,
-        users
+        restaurants
       RESTART IDENTITY CASCADE;
+      DELETE FROM users WHERE role != 'admin';
     `);
 
-    // 1. Users
+    // 1. Users (Admin is created by Migration 013; seeding sample owner and customer)
     const saltRounds = 10;
-    // Development administrator credentials (Feature 4 of Change 3)
-    const isProd = process.env.NODE_ENV === "production";
-    const adminPhone = isProd ? (process.env.ADMIN_PHONE || "8320689607") : "8320689607";
-    const adminPassword = isProd ? (process.env.ADMIN_PASSWORD || null) : "De@dp00l";
-    if (isProd && !adminPassword) {
-      throw new Error("ADMIN_PASSWORD must be set in production environment");
-    }
-    const adminHash = await bcrypt.hash(adminPassword, saltRounds);
     const ownerHash = await bcrypt.hash("ownerpassword", saltRounds);
     const customerHash = await bcrypt.hash("customerpassword", saltRounds);
-
-    const adminUser = (
-      await client.query(
-        `INSERT INTO users (name, phone, email, password_hash, role, preferred_language)
-         VALUES ($1, $2, $3, $4, $5, $6)
-         ON CONFLICT (phone) DO UPDATE SET 
-           password_hash = EXCLUDED.password_hash,
-           name = EXCLUDED.name,
-           email = EXCLUDED.email,
-           role = 'admin',
-           updated_at = NOW()
-         RETURNING id`,
-        ["Platform Admin", adminPhone, "admin@tiffin.local", adminHash, "admin", "en"]
-      )
-    ).rows[0];
 
     const ownerUser = (
       await client.query(
@@ -382,7 +360,7 @@ async function seed() {
     await client.query("COMMIT");
     console.log("✓ Seed completed successfully!");
     console.log("-----------------------------------------");
-    console.log(`Admin:    phone: ${adminPhone} (role: admin)`);
+    console.log("Admin:    seeded via database migration 013");
     console.log("Owner:    phone: 9876543211 (role: owner)");
     console.log("Customer: phone: 9876543212 (role: customer)");
     console.log("-----------------------------------------");

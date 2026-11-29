@@ -14,8 +14,8 @@ class LoginScreen extends StatefulWidget {
 }
 
 class _LoginScreenState extends State<LoginScreen> {
-  final _phoneController = TextEditingController(text: '9876543212'); // default customer
-  final _passwordController = TextEditingController(text: 'customerpassword');
+  final _phoneController = TextEditingController();
+  final _passwordController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
   bool _obscurePassword = true;
 
@@ -24,13 +24,6 @@ class _LoginScreenState extends State<LoginScreen> {
     _phoneController.dispose();
     _passwordController.dispose();
     super.dispose();
-  }
-
-  void _fillAccount(String phone, String pass) {
-    setState(() {
-      _phoneController.text = phone;
-      _passwordController.text = pass;
-    });
   }
 
   void _handleLogin() async {
@@ -169,53 +162,6 @@ class _LoginScreenState extends State<LoginScreen> {
                           )
                         : Text(l10n.translate('login')),
                   ),
-                  const SizedBox(height: 20),
-
-                  // Demo switch buttons for convenient grading & testing
-                  Container(
-                    padding: const EdgeInsets.all(12),
-                    decoration: BoxDecoration(
-                      color: Colors.amber.shade50,
-                      borderRadius: BorderRadius.circular(12),
-                      border: Border.all(color: Colors.amber.shade200),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Quick Test Logins:',
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: Colors.black87,
-                          ),
-                        ),
-                        const SizedBox(height: 8),
-                        Wrap(
-                          spacing: 8,
-                          runSpacing: 6,
-                          children: [
-                            ActionChip(
-                              avatar: const Icon(Icons.person, size: 16),
-                              label: const Text('Customer (Pooja)', style: TextStyle(fontSize: 12)),
-                              onPressed: () => _fillAccount('9876543212', 'customerpassword'),
-                            ),
-                            ActionChip(
-                              avatar: const Icon(Icons.storefront, size: 16),
-                              label: const Text('Owner (Ramesh)', style: TextStyle(fontSize: 12)),
-                              onPressed: () => _fillAccount('9876543211', 'ownerpassword'),
-                            ),
-                            ActionChip(
-                              avatar: const Icon(Icons.admin_panel_settings, size: 16),
-                              label: const Text('Admin', style: TextStyle(fontSize: 12)),
-                              onPressed: () => _fillAccount('8320689607', 'De@dp00l'),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-
                   const SizedBox(height: 24),
                   Row(
                     mainAxisAlignment: MainAxisAlignment.center,

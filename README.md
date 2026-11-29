@@ -54,15 +54,13 @@ flutter run
 
 ## 👥 Seeded Test Accounts
 
-The seed script creates ready-to-test accounts for all three roles:
+The seed script and migrations create ready-to-test accounts for all three roles:
 
-| Role | Phone | Password | Details |
-| :--- | :--- | :--- | :--- |
-| **Platform Admin** | `8320689607` | `De@dp00l` | Approves restaurants, verifies UPI IDs, views platform stats |
-| **Restaurant Owner** | `9876543211` | `ownerpassword` | Annapurna Tiffin Service (approved, verified UPI `annapurna@upi`) |
-| **Customer** | `9876543212` | `customerpassword` | Linked to Annapurna Tiffin Service, saved default address |
-
-> **Tip:** The sign-in screen includes quick **1-tap test chips** to automatically fill any role's credentials for testing!
+| Role | Details |
+| :--- | :--- |
+| **Platform Admin** | Created via database migration `013_admin_user.sql` (Role: `admin`) |
+| **Restaurant Owner** | Annapurna Tiffin Service (`9876543211` / `ownerpassword`) |
+| **Customer** | Linked to Annapurna Tiffin Service (`9876543212` / `customerpassword`) |
 
 ---
 
@@ -187,14 +185,10 @@ The seed script creates ready-to-test accounts for all three roles:
   - **Thali Templates** (`ThaliTemplatesScreen`): reusable Thali template builder and editor.
 - Both options remain present in the **Kitchen** tab (`owner_home_screen.dart`), operating on the same underlying screens and data without duplication.
 
-#### Feature 4 — Seeded Platform Administrator Credentials
-- Development seed administrator credentials updated:
-  - **Phone**: `8320689607`
-  - **Password**: `De@dp00l`
-- Password is encrypted with `bcrypt` (salt rounds = 10); plaintext is never stored in PostgreSQL.
-- Seed is idempotent with `ON CONFLICT (phone) DO UPDATE`.
-- Production seeding safety guards prevent resetting production administrator accounts to development passwords.
-- Login screen quick-fill chip updated for development testing convenience.
+#### Feature 4 — Platform Administrator Seed Migration
+- Platform administrator user is created as an authoritative database entry via Migration `013_admin_user.sql`.
+- Admin password is encrypted with `bcrypt` (salt rounds = 10); plaintext is never stored in PostgreSQL.
+- Database entry is idempotent with `ON CONFLICT (phone) DO UPDATE`.
 
 
 ### 7. Dropdown Overflow Fix, Reports Date Drill-down & Timezone Persistence (Change 4)
@@ -269,7 +263,7 @@ The seed script creates ready-to-test accounts for all three roles:
 - **Implementation**:
   - **Customer**: Removed Logout icon button from the main top `AppBar`. The Logout button is now exclusively located on the Customer **Profile** tab as a styled red ListTile with confirmation.
   - **Restaurant Owner**: Removed any top bar logout actions from non-profile screens. The Logout button is exclusively located in the Owner **Kitchen & Account (Profile)** tab.
-  - **Platform Administrator**: Refactored `AdminHomeScreen` into a clean two-tab view (`Directory` and `Profile`). The Directory tab features zero logout buttons in its AppBar, and the dedicated Profile tab cleanly displays admin identity (`8320689607`), role badge, language selector, and the red Logout button.
+  - **Platform Administrator**: Refactored `AdminHomeScreen` into a clean two-tab view (`Directory` and `Profile`). The Directory tab features zero logout buttons in its AppBar, and the dedicated Profile tab cleanly displays admin identity, role badge, language selector, and the red Logout button.
 
 #### Feature 2 — Android Notification Alerts for Order, Menu & Approval Events
 - **Android Manifest & Permissions**:
