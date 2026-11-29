@@ -1,4 +1,5 @@
 const db = require("../config/db");
+const NotificationService = require("../services/notificationService");
 
 const AdminController = {
   // Get all restaurants with owner info
@@ -61,6 +62,16 @@ const AdminController = {
         [req.user.id, id, JSON.stringify({ verify_upi: !!verify_upi })]
       );
 
+      // Notify restaurant owner of onboarding approval
+      try {
+        await NotificationService.notifyRestaurantApproved(client, {
+          restaurant: result.rows[0],
+          ownerId: result.rows[0].owner_id,
+        });
+      } catch (notifErr) {
+        console.error("Error notifying owner of approval:", notifErr);
+      }
+
       await client.query("COMMIT");
 
       return res.json({
@@ -105,6 +116,17 @@ const AdminController = {
          VALUES ($1, $2, 'restaurant_status_updated', 'restaurant', $2, $3)`,
         [req.user.id, id, JSON.stringify({ new_status: status, reason })]
       );
+
+      if (status === "approved") {
+        try {
+          await NotificationService.notifyRestaurantApproved(client, {
+            restaurant: result.rows[0],
+            ownerId: result.rows[0].owner_id,
+          });
+        } catch (notifErr) {
+          console.error("Error notifying owner of status approval:", notifErr);
+        }
+      }
 
       await client.query("COMMIT");
 

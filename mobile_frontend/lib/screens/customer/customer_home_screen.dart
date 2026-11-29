@@ -1,9 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import 'package:url_launcher/url_launcher.dart';
+import '../../core/constants/api_constants.dart';
 import '../../core/localization/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/services/location_service.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/customer_provider.dart';
+import '../../widgets/active_order_banner.dart';
 import 'cart_checkout_screen.dart';
 import 'order_history_screen.dart';
 
@@ -87,7 +91,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     final pages = [
       _buildMenuTab(context, l10n, cust),
       const OrderHistoryScreen(),
-      _buildProfileTab(context, l10n, auth),
+      _buildProfileTab(context, l10n, auth, cust),
     ];
 
     return Scaffold(
@@ -115,28 +119,37 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               const PopupMenuItem(value: 'gu', child: Text('ગુજરાતી')),
             ],
           ),
-          IconButton(
-            icon: const Icon(Icons.logout, color: Colors.grey),
-            onPressed: () => auth.logout(),
-          ),
         ],
       ),
       body: pages[_currentIndex],
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex,
-        onDestinationSelected: (idx) => setState(() => _currentIndex = idx),
-        destinations: [
-          NavigationDestination(
-            icon: const Icon(Icons.restaurant_menu),
-            label: l10n.translate('today_menu'),
-          ),
-          NavigationDestination(
-            icon: const Icon(Icons.receipt_long_rounded),
-            label: l10n.translate('my_orders'),
-          ),
-          const NavigationDestination(
-            icon: Icon(Icons.person),
-            label: 'Profile',
+      bottomNavigationBar: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (cust.hasActiveOrder && cust.latestActiveOrder != null)
+            ActiveOrderBanner(
+              order: cust.latestActiveOrder!,
+              totalActiveCount: cust.activeOrders.length,
+              onTap: () {
+                setState(() => _currentIndex = 1);
+              },
+            ),
+          NavigationBar(
+            selectedIndex: _currentIndex,
+            onDestinationSelected: (idx) => setState(() => _currentIndex = idx),
+            destinations: [
+              NavigationDestination(
+                icon: const Icon(Icons.restaurant_menu),
+                label: l10n.translate('today_menu'),
+              ),
+              NavigationDestination(
+                icon: const Icon(Icons.receipt_long_rounded),
+                label: l10n.translate('my_orders'),
+              ),
+              const NavigationDestination(
+                icon: Icon(Icons.person),
+                label: 'Profile',
+              ),
+            ],
           ),
         ],
       ),
@@ -165,32 +178,118 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     }
 
     if (cust.linkedRestaurant == null) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(24.0),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.storefront_outlined, size: 72, color: Colors.grey.shade400),
-              const SizedBox(height: 16),
-              const Text(
-                'No Tiffin Service Linked',
-                style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+      return RefreshIndicator(
+        onRefresh: cust.loadInitialData,
+        child: ListView(
+          padding: const EdgeInsets.all(16),
+          children: [
+            Card(
+              color: Colors.orange.shade50,
+              shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+              child: Padding(
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Row(
+                      children: [
+                        Icon(
+                          cust.isLocationEnabled ? Icons.location_on : Icons.location_off,
+                          color: cust.isLocationEnabled ? Colors.green.shade700 : AppTheme.primaryOrange,
+                        ),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            l10n.translate('choose_restaurant'),
+                            style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 6),
+                    Text(
+                      cust.isLocationEnabled
+                          ? 'Showing nearby approved tiffin services.'
+                          : l10n.translate('location_unavailable_note'),
+                      style: TextStyle(fontSize: 13, color: Colors.grey.shade800),
+                    ),
+                  ],
+                ),
               ),
-              const SizedBox(height: 8),
-              const Text(
-                'Please select your preferred local tiffin service to view daily menus.',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.grey),
-              ),
-              const SizedBox(height: 20),
-              ElevatedButton.icon(
-                onPressed: _showRestaurantPicker,
-                icon: const Icon(Icons.link),
-                label: Text(l10n.translate('choose_restaurant')),
-              ),
-            ],
-          ),
+            ),
+            const SizedBox(height: 16),
+            Text(
+              l10n.translate('all_restaurants'),
+              style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            if (cust.approvedRestaurants.isEmpty)
+              Padding(
+                padding: const EdgeInsets.all(24.0),
+                child: Center(
+                  child: Text(
+                    'No restaurants found. Please pull down to refresh.',
+                    style: TextStyle(color: Colors.grey.shade600),
+                  ),
+                ),
+              )
+            else
+              ...cust.approvedRestaurants.map((rest) {
+                return Card(
+                  margin: const EdgeInsets.only(bottom: 10),
+                  child: Padding(
+                    padding: const EdgeInsets.all(12),
+                    child: Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        CircleAvatar(
+                          radius: 22,
+                          backgroundColor: AppTheme.primaryOrange.withValues(alpha: 0.15),
+                          child: const Icon(Icons.restaurant, color: AppTheme.primaryOrange, size: 22),
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                rest['name'] ?? '',
+                                style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+                              ),
+                              if (rest['address'] != null) ...[
+                                const SizedBox(height: 3),
+                                Text(
+                                  rest['address'],
+                                  style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                                ),
+                              ],
+                              if (rest['contact_phone'] != null) ...[
+                                const SizedBox(height: 2),
+                                Text(
+                                  'Phone: ${rest['contact_phone']}',
+                                  style: TextStyle(fontSize: 11, color: Colors.grey.shade600),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        ElevatedButton(
+                          style: ElevatedButton.styleFrom(
+                            backgroundColor: AppTheme.primaryOrange,
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                          ),
+                          onPressed: () {
+                            cust.linkRestaurant(rest['id']);
+                          },
+                          child: const Text('Select', style: TextStyle(color: Colors.white)),
+                        ),
+                      ],
+                    ),
+                  ),
+                );
+              }),
+          ],
         ),
       );
     }
@@ -205,19 +304,29 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           child: Column(
             children: [
               _buildRestaurantHeader(cust.linkedRestaurant!),
-              const SizedBox(height: 48),
+              if (!cust.hasActiveOrder)
+                _buildCallRestaurantCard(context, l10n, cust.linkedRestaurant!),
+              const SizedBox(height: 32),
               Icon(Icons.schedule_outlined, size: 64, color: Colors.orange.shade300),
               const SizedBox(height: 16),
               Text(
-                l10n.translate('no_menu_published'),
+                cust.menuMessage ?? l10n.translate('no_menu_published'),
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
               ),
               const SizedBox(height: 8),
-              const Text(
-                'The kitchen is preparing fresh batches. Pull down to refresh.',
+              Text(
+                cust.menuMessage != null && cust.menuMessage!.contains('approval')
+                    ? 'Please switch to another approved tiffin service.'
+                    : 'The kitchen is preparing fresh batches. Pull down to refresh.',
                 textAlign: TextAlign.center,
-                style: TextStyle(color: Colors.grey),
+                style: const TextStyle(color: Colors.grey),
+              ),
+              const SizedBox(height: 16),
+              OutlinedButton.icon(
+                onPressed: _showRestaurantPicker,
+                icon: const Icon(Icons.swap_horiz),
+                label: const Text('Change Tiffin Service'),
               ),
             ],
           ),
@@ -231,9 +340,11 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     return RefreshIndicator(
       onRefresh: cust.loadInitialData,
       child: ListView(
-        padding: const EdgeInsets.all(16),
+        padding: EdgeInsets.fromLTRB(16, 16, 16, cust.hasActiveOrder ? 90 : 16),
         children: [
           _buildRestaurantHeader(cust.linkedRestaurant!),
+          if (!cust.hasActiveOrder)
+            _buildCallRestaurantCard(context, l10n, cust.linkedRestaurant!),
           const SizedBox(height: 16),
           Text(
             l10n.translate('today_menu'),
@@ -304,6 +415,85 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               ],
             ),
           ),
+          const SizedBox(width: 8),
+          OutlinedButton(
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              minimumSize: const Size(60, 32),
+            ),
+            onPressed: _showRestaurantPicker,
+            child: const Text('Change', style: TextStyle(fontSize: 12)),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCallRestaurantCard(BuildContext context, AppLocalizations l10n, Map<String, dynamic> rest) {
+    final phone = rest['contact_phone']?.toString().trim() ?? '';
+    if (phone.isEmpty) return const SizedBox.shrink();
+
+    return Container(
+      margin: const EdgeInsets.symmetric(vertical: 8),
+      padding: const EdgeInsets.all(12),
+      decoration: BoxDecoration(
+        color: Colors.blue.shade50,
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.blue.shade200, width: 1),
+      ),
+      child: Row(
+        children: [
+          CircleAvatar(
+            backgroundColor: Colors.blue.shade100,
+            radius: 20,
+            child: const Icon(Icons.phone_in_talk, color: Colors.blue, size: 20),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  l10n.translate('call_for_manual_order'),
+                  style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: Colors.black87),
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  '📞 $phone',
+                  style: TextStyle(fontSize: 12, color: Colors.blue.shade900, fontWeight: FontWeight.w600),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          ElevatedButton.icon(
+            style: ElevatedButton.styleFrom(
+              backgroundColor: Colors.blue.shade700,
+              foregroundColor: Colors.white,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              minimumSize: const Size(70, 34),
+            ),
+            onPressed: () async {
+              final uri = Uri.parse('tel:$phone');
+              try {
+                if (await canLaunchUrl(uri)) {
+                  await launchUrl(uri);
+                } else if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(l10n.translate('unable_to_open_dialer'))),
+                  );
+                }
+              } catch (_) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text(l10n.translate('unable_to_open_dialer'))),
+                  );
+                }
+              }
+            },
+            icon: const Icon(Icons.call, size: 14),
+            label: Text(l10n.translate('call_restaurant'), style: const TextStyle(fontSize: 11)),
+          ),
         ],
       ),
     );
@@ -325,7 +515,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               children: [
                 Expanded(
                   child: Text(
-                    item['name_en_snapshot'] ?? 'Daily Thali',
+                    item['display_name'] ?? item['name_en_snapshot'] ?? 'Daily Thali',
                     style: const TextStyle(fontSize: 17, fontWeight: FontWeight.bold),
                   ),
                 ),
@@ -336,9 +526,9 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               ],
             ),
             const SizedBox(height: 10),
-            const Text(
-              'Included Components:',
-              style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.textMuted),
+            Text(
+              l10n.translate('included_components'),
+              style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600, color: AppTheme.textMuted),
             ),
             const SizedBox(height: 6),
             Wrap(
@@ -348,7 +538,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                 return Chip(
                   backgroundColor: Colors.grey.shade100,
                   label: Text(
-                    c['component_name_snapshot'] ?? '',
+                    c['display_name'] ?? c['component_name_snapshot'] ?? '',
                     style: const TextStyle(fontSize: 12),
                   ),
                 );
@@ -362,14 +552,14 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                     onPressed: () {
                       cust.addThaliToCart(item);
                       ScaffoldMessenger.of(context).showSnackBar(
-                        const SnackBar(
-                          content: Text('Thali added to cart!'),
-                          duration: Duration(seconds: 1),
+                        SnackBar(
+                          content: Text(l10n.translate('thali_added')),
+                          duration: const Duration(seconds: 1),
                         ),
                       );
                     },
                     icon: const Icon(Icons.add_shopping_cart, size: 18),
-                    label: const Text('Add Thali to Cart'),
+                    label: Text(l10n.translate('add_thali_to_cart')),
                   ),
                 ),
               ],
@@ -415,7 +605,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
     );
   }
 
-  Widget _buildProfileTab(BuildContext context, AppLocalizations l10n, AuthProvider auth) {
+  Widget _buildProfileTab(BuildContext context, AppLocalizations l10n, AuthProvider auth, CustomerProvider cust) {
     return ListView(
       padding: const EdgeInsets.all(16),
       children: [
@@ -426,8 +616,13 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
               children: [
                 CircleAvatar(
                   radius: 30,
-                  backgroundColor: AppTheme.primaryOrange.withOpacity(0.15),
-                  child: const Icon(Icons.person, size: 36, color: AppTheme.primaryOrange),
+                  backgroundColor: AppTheme.primaryOrange.withValues(alpha: 0.15),
+                  backgroundImage: auth.user?['avatar_url'] != null
+                      ? NetworkImage('${ApiConstants.baseUrl}${auth.user!['avatar_url']}')
+                      : null,
+                  child: auth.user?['avatar_url'] == null
+                      ? const Icon(Icons.person, size: 36, color: AppTheme.primaryOrange)
+                      : null,
                 ),
                 const SizedBox(width: 16),
                 Expanded(
@@ -457,6 +652,101 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                     ],
                   ),
                 ),
+              ],
+            ),
+          ),
+        ),
+        const SizedBox(height: 16),
+
+        // Location Access Card (Change 3 Feature 2)
+        Card(
+          child: Padding(
+            padding: const EdgeInsets.all(16),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Icon(
+                      cust.isLocationEnabled ? Icons.location_on : Icons.location_off,
+                      color: cust.isLocationEnabled ? Colors.green.shade600 : AppTheme.primaryOrange,
+                    ),
+                    const SizedBox(width: 8),
+                    Text(
+                      l10n.translate('location_access'),
+                      style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
+                    ),
+                    const Spacer(),
+                    Container(
+                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                      decoration: BoxDecoration(
+                        color: cust.isLocationEnabled ? Colors.green.shade50 : Colors.orange.shade50,
+                        borderRadius: BorderRadius.circular(4),
+                        border: Border.all(
+                          color: cust.isLocationEnabled ? Colors.green.shade300 : Colors.orange.shade300,
+                        ),
+                      ),
+                      child: Text(
+                        cust.isLocationEnabled
+                            ? l10n.translate('location_enabled')
+                            : l10n.translate('location_denied'),
+                        style: TextStyle(
+                          fontSize: 11,
+                          fontWeight: FontWeight.bold,
+                          color: cust.isLocationEnabled ? Colors.green.shade800 : Colors.orange.shade900,
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 8),
+                Text(
+                  cust.isLocationEnabled
+                      ? (cust.userLocation != null
+                          ? 'Active (${cust.userLocation!.latitude.toStringAsFixed(4)}, ${cust.userLocation!.longitude.toStringAsFixed(4)})'
+                          : l10n.translate('location_enabled'))
+                      : (cust.locationState == LocationPermissionState.permanentlyDenied
+                          ? l10n.translate('location_settings_hint')
+                          : l10n.translate('location_description')),
+                  style: TextStyle(fontSize: 13, color: Colors.grey.shade700),
+                ),
+                const SizedBox(height: 12),
+                if (!cust.isLocationEnabled) ...[
+                  if (cust.locationState == LocationPermissionState.permanentlyDenied)
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primaryOrange),
+                      onPressed: () async {
+                        final opened = await cust.openLocationSettings();
+                        if (!opened && context.mounted) {
+                          ScaffoldMessenger.of(context).showSnackBar(
+                            SnackBar(content: Text(l10n.translate('location_settings_hint'))),
+                          );
+                        }
+                      },
+                      icon: const Icon(Icons.settings, size: 16, color: Colors.white),
+                      label: Text(l10n.translate('open_settings'), style: const TextStyle(color: Colors.white)),
+                    )
+                  else
+                    ElevatedButton.icon(
+                      style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primaryOrange),
+                      onPressed: () async {
+                        final res = await cust.requestLocationPermission();
+                        if (context.mounted) {
+                          if (res == LocationPermissionState.granted) {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(l10n.translate('location_granted_msg'))),
+                            );
+                          } else {
+                            ScaffoldMessenger.of(context).showSnackBar(
+                              SnackBar(content: Text(l10n.translate('location_denied_msg'))),
+                            );
+                          }
+                        }
+                      },
+                      icon: const Icon(Icons.my_location, size: 16, color: Colors.white),
+                      label: Text(l10n.translate('enable_location'), style: const TextStyle(color: Colors.white)),
+                    ),
+                ],
               ],
             ),
           ),
@@ -507,7 +797,7 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
         ),
         const Divider(),
         ListTile(
-          leading: const Icon(Icons.exit_to_app, color: Colors.red),
+          leading: const Icon(Icons.logout, color: Colors.red),
           title: Text(l10n.translate('logout'), style: const TextStyle(color: Colors.red)),
           onTap: () => auth.logout(),
         ),

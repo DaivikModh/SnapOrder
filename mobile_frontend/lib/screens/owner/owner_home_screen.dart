@@ -1,12 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
+import '../../core/constants/api_constants.dart';
 import '../../core/localization/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/owner_provider.dart';
+import 'addons_management_screen.dart';
 import 'daily_menu_screen.dart';
 import 'orders_screen.dart';
 import 'reports_screen.dart';
+import 'thali_templates_screen.dart';
 
 class OwnerHomeScreen extends StatefulWidget {
   const OwnerHomeScreen({super.key});
@@ -85,10 +88,6 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
               PopupMenuItem(value: 'gu', child: Text('ગુજરાતી')),
             ],
           ),
-          IconButton(
-            icon: const Icon(Icons.logout, color: Colors.grey),
-            onPressed: () => auth.logout(),
-          ),
         ],
       ),
       body: ListView(
@@ -104,8 +103,13 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
                     children: [
                       CircleAvatar(
                         radius: 28,
-                        backgroundColor: AppTheme.primaryOrange.withOpacity(0.15),
-                        child: const Icon(Icons.storefront, size: 32, color: AppTheme.primaryOrange),
+                        backgroundColor: AppTheme.primaryOrange.withValues(alpha: 0.15),
+                        backgroundImage: auth.user?['avatar_url'] != null
+                            ? NetworkImage('${ApiConstants.baseUrl}${auth.user!['avatar_url']}')
+                            : null,
+                        child: auth.user?['avatar_url'] == null
+                            ? const Icon(Icons.storefront, size: 32, color: AppTheme.primaryOrange)
+                            : null,
                       ),
                       const SizedBox(width: 14),
                       Expanded(
@@ -179,6 +183,32 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
             leading: const Icon(Icons.location_on, color: AppTheme.primaryOrange),
             title: const Text('Kitchen Address'),
             subtitle: Text(rest['address'] ?? 'Not set'),
+          ),
+          const SizedBox(height: 8),
+          ListTile(
+            leading: const Icon(Icons.dashboard_customize, color: AppTheme.primaryOrange),
+            title: Text(l10n.translate('thali_templates')),
+            subtitle: const Text('Manage reusable thali configurations & pricing'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const ThaliTemplatesScreen()),
+              );
+            },
+          ),
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.food_bank, color: AppTheme.primaryOrange),
+            title: Text(l10n.translate('extra_addons_management')),
+            subtitle: const Text('Add, edit, delete & show/hide extra add-ons'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const AddonsManagementScreen()),
+              );
+            },
           ),
           const Divider(),
           ListTile(

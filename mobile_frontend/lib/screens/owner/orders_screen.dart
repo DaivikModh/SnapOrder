@@ -4,6 +4,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../../core/localization/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/owner_provider.dart';
+import 'manual_order_screen.dart';
 
 class OwnerOrdersScreen extends StatefulWidget {
   const OwnerOrdersScreen({super.key});
@@ -19,29 +20,18 @@ class _OwnerOrdersScreenState extends State<OwnerOrdersScreen> with SingleTicker
   void initState() {
     super.initState();
     _tabController = TabController(length: 3, vsync: this);
-    _tabController.addListener(() {
-      if (_tabController.indexIsChanging) {
-        _loadTabOrders(_tabController.index);
-      }
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      Provider.of<OwnerProvider>(context, listen: false).loadOrders();
     });
   }
 
-  void _loadTabOrders(int index) {
-    final owner = Provider.of<OwnerProvider>(context, listen: false);
-    switch (index) {
-      case 0:
-        owner.loadOrders('pending');
-        break;
-      case 1:
-        owner.loadOrders('delivered');
-        break;
-      case 2:
-        owner.loadOrders('cancelled');
-        break;
-    }
+  @override
+  void dispose() {
+    _tabController.dispose();
+    super.dispose();
   }
 
-  void _showCancelDialog(BuildContext context, int orderId) {
+  void _showCancelDialog(BuildContext context, dynamic orderId) {
     final reasonController = TextEditingController(text: 'Customer requested cancellation via phone call');
     showDialog(
       context: context,
@@ -65,7 +55,20 @@ class _OwnerOrdersScreenState extends State<OwnerOrdersScreen> with SingleTicker
             onPressed: () async {
               Navigator.pop(ctx);
               final owner = Provider.of<OwnerProvider>(context, listen: false);
-              await owner.cancelOrder(orderId, reasonController.text.trim());
+              try {
+                await owner.cancelOrder(orderId, reasonController.text.trim());
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Order cancelled successfully')),
+                  );
+                }
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(content: Text('Error: ${e.toString().replaceAll("Exception: ", "")}')),
+                  );
+                }
+              }
             },
             child: const Text('Confirm Cancel'),
           ),
@@ -75,7 +78,8 @@ class _OwnerOrdersScreenState extends State<OwnerOrdersScreen> with SingleTicker
   }
 
   void _openExternalMaps(String address) async {
-    final encoded = Uri.encodeComponent(address);
+    if (address.trim().isEmpty) return;
+    final encoded = Uri.encodeComponent(address.trim());
     final mapUrl = Uri.parse('https://www.google.com/maps/search/?api=1&query=$encoded');
     if (await canLaunchUrl(mapUrl)) {
       await launchUrl(mapUrl, mode: LaunchMode.externalApplication);
@@ -94,60 +98,91 @@ class _OwnerOrdersScreenState extends State<OwnerOrdersScreen> with SingleTicker
           controller: _tabController,
           labelColor: AppTheme.primaryOrange,
           indicatorColor: AppTheme.primaryOrange,
-          tabs: const [
-            Tab(text: 'Pending'),
-            Tab(text: 'Completed'),
-            Tab(text: 'Cancelled'),
+          tabs: [
+            Tab(text: 'Pending (${owner.pendingOrders.length})'),
+            Tab(text: 'Completed (${owner.deliveredOrders.length})'),
+            Tab(text: 'Cancelled (${owner.cancelledOrders.length})'),
           ],
         ),
       ),
       body: TabBarView(
         controller: _tabController,
         children: [
-          _buildOrdersList(context, l10n, owner, 'pending'),
-          _buildOrdersList(context, l10n, owner, 'delivered'),
-          _buildOrdersList(context, l10n, owner, 'cancelled'),
+          _buildOrdersList(context, l10n, owner, owner.pendingOrders, 'pending'),
+          _buildOrdersList(context, l10n, owner, owner.deliveredOrders, 'completed'),
+          _buildOrdersList(context, l10n, owner, owner.cancelledOrders, 'cancelled'),
         ],
+      ),
+      floatingActionButton: FloatingActionButton.extended(
+        key: const Key('manual_order_button'),
+        backgroundColor: AppTheme.primaryOrange,
+        icon: const Icon(Icons.add_shopping_cart, color: Colors.white),
+        label: Text(
+          l10n.translate('manual_order'),
+          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold),
+        ),
+        onPressed: () async {
+          final res = await Navigator.push(
+            context,
+            MaterialPageRoute(
+              builder: (context) => const ManualOrderScreen(),
+            ),
+          );
+          if (res == true && context.mounted) {
+            owner.loadOrders();
+          }
+        },
       ),
     );
   }
 
-  Widget _buildOrdersList(BuildContext context, AppLocalizations l10n, OwnerProvider owner, String status) {
-    if (owner.isLoading) {
+  Widget _buildOrdersList(
+    BuildContext context,
+    AppLocalizations l10n,
+    OwnerProvider owner,
+    List<dynamic> ordersList,
+    String statusLabel,
+  ) {
+    if (owner.isLoading && owner.orders.isEmpty) {
       return const Center(child: CircularProgressIndicator());
     }
 
-    if (owner.orders.isEmpty) {
+    if (ordersList.isEmpty) {
       return RefreshIndicator(
-        onRefresh: () async => _loadTabOrders(_tabController.index),
+        onRefresh: () => owner.loadOrders(),
         child: SingleChildScrollView(
           physics: const AlwaysScrollableScrollPhysics(),
           child: Container(
             height: MediaQuery.of(context).size.height * 0.6,
             alignment: Alignment.center,
-            child: Text('No $status orders found'),
+            child: Text('No $statusLabel orders found'),
           ),
         ),
       );
     }
 
     return RefreshIndicator(
-      onRefresh: () async => _loadTabOrders(_tabController.index),
+      onRefresh: () => owner.loadOrders(),
       child: ListView.builder(
         padding: const EdgeInsets.all(16),
-        itemCount: owner.orders.length,
+        itemCount: ordersList.length,
         itemBuilder: (context, index) {
-          final order = owner.orders[index];
+          final order = ordersList[index];
           final items = (order['items'] as List<dynamic>? ?? []);
           final paymentMethod = order['payment_method'] ?? 'cash';
           final verificationStatus = order['verification_status'] ?? 'not_required';
-          final addr = order['delivery_address_snapshot'] ?? {};
+          final addr = order['delivery_address_snapshot'] is Map
+              ? order['delivery_address_snapshot'] as Map
+              : {};
           final total = double.tryParse('${order['total_amount']}') ?? 0;
 
-          final isPending = status == 'pending';
+          final orderStatus = (order['order_status'] ?? '').toString();
+          final isPending = orderStatus == 'pending';
           final isCod = paymentMethod == 'cash';
           final isUpi = paymentMethod == 'upi';
           final isUpiVerified = verificationStatus == 'verified';
+
+          final addressText = '${addr['address_line'] ?? ''} ${addr['landmark'] != null ? '(${addr['landmark']})' : ''}'.trim();
 
           return Card(
             margin: const EdgeInsets.only(bottom: 16),
@@ -163,47 +198,71 @@ class _OwnerOrdersScreenState extends State<OwnerOrdersScreen> with SingleTicker
                         'Order #${order['id']} • ₹${total.toStringAsFixed(0)}',
                         style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
                       ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-                        decoration: BoxDecoration(
-                          color: isCod ? Colors.blue.shade50 : Colors.amber.shade50,
-                          borderRadius: BorderRadius.circular(6),
-                        ),
-                        child: Text(
-                          paymentMethod.toString().toUpperCase(),
-                          style: TextStyle(
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                            color: isCod ? Colors.blue.shade800 : Colors.amber.shade900,
+                      Row(
+                        children: [
+                          if (order['is_manual_order'] == true) ...[
+                            Container(
+                              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                              decoration: BoxDecoration(
+                                color: Colors.purple.shade50,
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(color: Colors.purple.shade200),
+                              ),
+                              child: Text(
+                                l10n.translate('manual_order'),
+                                style: TextStyle(
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.bold,
+                                  color: Colors.purple.shade800,
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 6),
+                          ],
+                          Container(
+                            padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                            decoration: BoxDecoration(
+                              color: isCod ? Colors.blue.shade50 : Colors.amber.shade50,
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            child: Text(
+                              paymentMethod.toString().toUpperCase(),
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.bold,
+                                color: isCod ? Colors.blue.shade800 : Colors.amber.shade900,
+                              ),
+                            ),
                           ),
-                        ),
+                        ],
                       ),
                     ],
                   ),
                   const SizedBox(height: 6),
                   Text(
-                    'Customer: ${order['customer_name']} (${order['customer_phone']})',
+                    'Customer: ${order['customer_name'] ?? 'Customer'} (${order['customer_phone'] ?? ''})',
                     style: const TextStyle(fontWeight: FontWeight.w600, fontSize: 13),
                   ),
                   const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      const Icon(Icons.location_on, size: 14, color: Colors.grey),
-                      const SizedBox(width: 4),
-                      Expanded(
-                        child: Text(
-                          '${addr['address_line'] ?? ''} ${addr['landmark'] != null ? '(${addr['landmark']})' : ''}',
-                          style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                  if (addressText.isNotEmpty)
+                    Row(
+                      children: [
+                        const Icon(Icons.location_on, size: 14, color: Colors.grey),
+                        const SizedBox(width: 4),
+                        Expanded(
+                          child: Text(
+                            addressText,
+                            style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                          ),
                         ),
-                      ),
-                      TextButton.icon(
-                        style: TextButton.styleFrom(padding: EdgeInsets.zero),
-                        onPressed: () => _openExternalMaps('${addr['address_line']} ${addr['landmark'] ?? ''}'),
-                        icon: const Icon(Icons.navigation, size: 14),
-                        label: const Text('Map', style: TextStyle(fontSize: 12)),
-                      ),
-                    ],
-                  ),
+                        TextButton.icon(
+                          style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                          onPressed: () => _openExternalMaps(addressText),
+                          icon: const Icon(Icons.navigation, size: 14),
+                          label: const Text('Map', style: TextStyle(fontSize: 12)),
+                        ),
+                      ],
+                    ),
                   const Divider(height: 16),
 
                   // Items snapshot
@@ -250,7 +309,22 @@ class _OwnerOrdersScreenState extends State<OwnerOrdersScreen> with SingleTicker
                                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
                                 textStyle: const TextStyle(fontSize: 11),
                               ),
-                              onPressed: () => owner.verifyUpiPayment(order['id']),
+                              onPressed: () async {
+                                try {
+                                  await owner.verifyUpiPayment(order['id']);
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(content: Text('UPI Payment verified successfully')),
+                                    );
+                                  }
+                                } catch (e) {
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text('Error: ${e.toString().replaceAll("Exception: ", "")}')),
+                                    );
+                                  }
+                                }
+                              },
                               child: const Text('Verify UPI'),
                             ),
                         ],
@@ -267,7 +341,22 @@ class _OwnerOrdersScreenState extends State<OwnerOrdersScreen> with SingleTicker
                           Expanded(
                             child: ElevatedButton.icon(
                               style: ElevatedButton.styleFrom(backgroundColor: AppTheme.accentGreen),
-                              onPressed: () => owner.deliverCodOrder(order['id']),
+                              onPressed: () async {
+                                try {
+                                  await owner.deliverCodOrder(order['id']);
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(content: Text('Order marked Delivered & Paid!')),
+                                    );
+                                  }
+                                } catch (e) {
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      SnackBar(content: Text('Error: ${e.toString().replaceAll("Exception: ", "")}')),
+                                    );
+                                  }
+                                }
+                              },
                               icon: const Icon(Icons.check, size: 18),
                               label: const Text(
                                 'Delivered & Paid',
@@ -279,7 +368,24 @@ class _OwnerOrdersScreenState extends State<OwnerOrdersScreen> with SingleTicker
                           Expanded(
                             child: ElevatedButton.icon(
                               style: ElevatedButton.styleFrom(backgroundColor: AppTheme.accentGreen),
-                              onPressed: isUpiVerified ? () => owner.deliverOnlineOrder(order['id']) : null,
+                              onPressed: isUpiVerified
+                                  ? () async {
+                                      try {
+                                        await owner.deliverOnlineOrder(order['id']);
+                                        if (context.mounted) {
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            const SnackBar(content: Text('Order marked Delivered!')),
+                                          );
+                                        }
+                                      } catch (e) {
+                                        if (context.mounted) {
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            SnackBar(content: Text('Error: ${e.toString().replaceAll("Exception: ", "")}')),
+                                          );
+                                        }
+                                      }
+                                    }
+                                  : null,
                               icon: const Icon(Icons.delivery_dining, size: 18),
                               label: const Text('Mark as Delivered', style: TextStyle(fontSize: 13)),
                             ),

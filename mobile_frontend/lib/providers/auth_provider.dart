@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../core/constants/api_constants.dart';
 import '../core/services/api_service.dart';
+import '../core/services/notification_service.dart';
 import '../core/services/storage_service.dart';
 
 class AuthProvider extends ChangeNotifier {
@@ -36,6 +37,7 @@ class AuthProvider extends ChangeNotifier {
             _locale = Locale(_user!['preferred_language']);
             await StorageService.setLanguage(_locale.languageCode);
           }
+          NotificationService.instance.startPolling();
         }
       } catch (_) {
         // Token might be expired, clear session
@@ -89,12 +91,26 @@ class AuthProvider extends ChangeNotifier {
           _locale = Locale(_user!['preferred_language']);
           await StorageService.setLanguage(_locale.languageCode);
         }
+        NotificationService.instance.startPolling();
       } else {
         throw Exception(res['message'] ?? 'Login failed');
       }
     } finally {
       _isLoading = false;
       notifyListeners();
+    }
+  }
+
+  Future<String?> uploadAvatar(List<int> bytes, String filename) async {
+    try {
+      final res = await ApiService.uploadFile('/auth/avatar', 'avatar', bytes, filename, withAuth: false);
+      if (res['success'] == true) {
+        return res['avatar_url'] as String?;
+      }
+      return null;
+    } catch (e) {
+      debugPrint('Avatar upload error: $e');
+      rethrow;
     }
   }
 
@@ -105,6 +121,7 @@ class AuthProvider extends ChangeNotifier {
     String? addressLine,
     String? landmark,
     int? restaurantId,
+    String? avatarUrl,
   }) async {
     _isLoading = true;
     notifyListeners();
@@ -120,6 +137,7 @@ class AuthProvider extends ChangeNotifier {
           'address_line': addressLine,
           'landmark': landmark,
           'restaurant_id': restaurantId,
+          if (avatarUrl != null) 'avatar_url': avatarUrl,
         },
         withAuth: false,
       );
@@ -155,6 +173,7 @@ class AuthProvider extends ChangeNotifier {
     String? restaurantAddress,
     String? upiId,
     String? upiAccountType,
+    String? avatarUrl,
   }) async {
     _isLoading = true;
     notifyListeners();
@@ -172,6 +191,7 @@ class AuthProvider extends ChangeNotifier {
           'restaurant_address': restaurantAddress,
           'upi_id': upiId,
           'upi_account_type': upiAccountType,
+          if (avatarUrl != null) 'avatar_url': avatarUrl,
         },
         withAuth: false,
       );
@@ -200,6 +220,7 @@ class AuthProvider extends ChangeNotifier {
   }
 
   Future<void> logout() async {
+    NotificationService.instance.stopPolling();
     await StorageService.clearAll();
     _token = null;
     _role = null;

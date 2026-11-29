@@ -271,7 +271,7 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                                 crossAxisAlignment: CrossAxisAlignment.start,
                                 children: [
                                   Text(
-                                    thali['name_en_snapshot'] ?? '',
+                                    thali['display_name'] ?? thali['name_en_snapshot'] ?? '',
                                     style: const TextStyle(fontWeight: FontWeight.bold),
                                   ),
                                   Text('₹${price.toStringAsFixed(0)} each'),
@@ -314,7 +314,7 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                       return Card(
                         margin: const EdgeInsets.only(bottom: 8),
                         child: ListTile(
-                          title: Text(addon['name_en'] ?? '', style: const TextStyle(fontWeight: FontWeight.w600)),
+                          title: Text(addon['display_name'] ?? addon['name_en'] ?? '', style: const TextStyle(fontWeight: FontWeight.w600)),
                           subtitle: Text('₹${price.toStringAsFixed(0)} × $qty = ₹${(price * qty).toStringAsFixed(0)}'),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,

@@ -1,4 +1,17 @@
+const fs = require("fs");
+const path = require("path");
 const db = require("../config/db");
+const translationService = require("../services/translationService");
+const NotificationService = require("../services/notificationService");
+
+const getTodayDateString = (tz = "Asia/Kolkata") => {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: tz,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+};
 
 const OwnerController = {
   // 1. Restaurant Profile
@@ -149,7 +162,7 @@ const OwnerController = {
   createFoodItem: async (req, res) => {
     const client = await db.getClient();
     try {
-      const { name_en, description_en, category_id, price, is_visible, is_available, translations } = req.body;
+      const { name_en, description_en, category_id, price, is_visible, is_available, photo_url, translations } = req.body;
 
       if (!name_en) {
         return res.status(400).json({ success: false, message: "Item name in English is required" });
@@ -158,8 +171,8 @@ const OwnerController = {
       await client.query("BEGIN");
 
       const itemRes = await client.query(
-        `INSERT INTO food_items (restaurant_id, category_id, name_en, description_en, price, is_visible, is_available)
-         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING *`,
+        `INSERT INTO food_items (restaurant_id, category_id, name_en, description_en, price, is_visible, is_available, photo_url)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
         [
           req.restaurant.id,
           category_id || null,
@@ -168,11 +181,15 @@ const OwnerController = {
           parseFloat(price) || 0,
           is_visible !== false,
           is_available !== false,
+          photo_url ? photo_url.trim() : null,
         ]
       );
       const item = itemRes.rows[0];
 
-      // Save translations if provided
+      // Auto-populate Hindi and Gujarati translations
+      await translationService.ensureTranslations(client, "food_item", item.id, item.name_en, item.description_en);
+
+      // Save explicit manual translations if provided
       if (translations && typeof translations === "object") {
         for (const [lang, trans] of Object.entries(translations)) {
           if (["hi", "gu"].includes(lang) && (trans.name || trans.description)) {
@@ -203,7 +220,7 @@ const OwnerController = {
     const client = await db.getClient();
     try {
       const { id } = req.params;
-      const { name_en, description_en, category_id, price, is_visible, is_available, translations } = req.body;
+      const { name_en, description_en, category_id, price, is_visible, is_available, photo_url, translations } = req.body;
 
       await client.query("BEGIN");
 
@@ -235,6 +252,10 @@ const OwnerController = {
         updates.push(`is_available = $${idx++}`);
         values.push(!!is_available);
       }
+      if (photo_url !== undefined) {
+        updates.push(`photo_url = $${idx++}`);
+        values.push(photo_url ? photo_url.trim() : null);
+      }
 
       updates.push(`updated_at = NOW()`);
       values.push(id);
@@ -248,7 +269,18 @@ const OwnerController = {
         return res.status(404).json({ success: false, message: "Item not found" });
       }
 
-      // Update translations
+      // Auto-update translations if name or description changed
+      if (name_en || description_en !== undefined) {
+        await translationService.ensureTranslations(
+          client,
+          "food_item",
+          itemRes.rows[0].id,
+          itemRes.rows[0].name_en,
+          itemRes.rows[0].description_en
+        );
+      }
+
+      // Update explicit manual translations if provided
       if (translations && typeof translations === "object") {
         for (const [lang, trans] of Object.entries(translations)) {
           if (["hi", "gu"].includes(lang)) {
@@ -272,6 +304,139 @@ const OwnerController = {
       return res.status(500).json({ success: false, message: "Error updating catalogue item" });
     } finally {
       client.release();
+    }
+  },
+
+  deleteFoodItem: async (req, res) => {
+    try {
+      const { id } = req.params;
+      // Soft-delete to preserve historical order snapshots and relational integrity
+      const result = await db.query(
+        `UPDATE food_items 
+         SET is_active = FALSE, is_visible = FALSE, updated_at = NOW() 
+         WHERE id = $1 AND restaurant_id = $2 AND is_active = TRUE RETURNING *`,
+        [id, req.restaurant.id]
+      );
+
+      if (result.rowCount === 0) {
+        return res.status(404).json({ success: false, message: "Add-on item not found" });
+      }
+
+      return res.json({
+        success: true,
+        message: "Add-on deleted successfully",
+        item: result.rows[0],
+      });
+    } catch (error) {
+      console.error("Owner deleteFoodItem error:", error);
+      return res.status(500).json({ success: false, message: "Error deleting add-on item" });
+    }
+  },
+
+  toggleFoodItemVisibility: async (req, res) => {
+    try {
+      const { id } = req.params;
+      const { is_visible } = req.body;
+
+      const result = await db.query(
+        `UPDATE food_items 
+         SET is_visible = $1, updated_at = NOW() 
+         WHERE id = $2 AND restaurant_id = $3 AND is_active = TRUE RETURNING *`,
+        [is_visible !== false, id, req.restaurant.id]
+      );
+
+      if (result.rowCount === 0) {
+        return res.status(404).json({ success: false, message: "Add-on item not found" });
+      }
+
+      return res.json({
+        success: true,
+        message: `Add-on is now ${result.rows[0].is_visible ? "visible" : "invisible"} to customers`,
+        item: result.rows[0],
+      });
+    } catch (error) {
+      console.error("Owner toggleFoodItemVisibility error:", error);
+      return res.status(500).json({ success: false, message: "Error updating add-on visibility" });
+    }
+  },
+
+  // Dish Photo Support (Backend Only)
+  uploadDishPhoto: async (req, res) => {
+    try {
+      const { id } = req.params;
+      if (!req.file) {
+        return res.status(400).json({ success: false, message: "No image file provided" });
+      }
+
+      // Check item ownership
+      const itemRes = await db.query(
+        "SELECT * FROM food_items WHERE id = $1 AND restaurant_id = $2 AND is_active = TRUE",
+        [id, req.restaurant.id]
+      );
+      if (itemRes.rowCount === 0) {
+        if (req.file.path && fs.existsSync(req.file.path)) {
+          try {
+            fs.unlinkSync(req.file.path);
+          } catch (_) {}
+        }
+        return res.status(404).json({ success: false, message: "Food item not found or unauthorized" });
+      }
+
+      const oldPhotoUrl = itemRes.rows[0].photo_url;
+      const newPhotoUrl = `/uploads/dishes/${req.file.filename}`;
+
+      await db.query(
+        "UPDATE food_items SET photo_url = $1, updated_at = NOW() WHERE id = $2 AND restaurant_id = $3",
+        [newPhotoUrl, id, req.restaurant.id]
+      );
+
+      // Clean up old file if exists
+      if (oldPhotoUrl && oldPhotoUrl.startsWith("/uploads/dishes/")) {
+        const oldPath = path.join(__dirname, "..", oldPhotoUrl);
+        if (fs.existsSync(oldPath)) {
+          try {
+            fs.unlinkSync(oldPath);
+          } catch (_) {}
+        }
+      }
+
+      return res.json({ success: true, photo_url: newPhotoUrl });
+    } catch (error) {
+      console.error("Owner uploadDishPhoto error:", error);
+      return res.status(500).json({ success: false, message: "Error uploading dish photo" });
+    }
+  },
+
+  deleteDishPhoto: async (req, res) => {
+    try {
+      const { id } = req.params;
+      const itemRes = await db.query(
+        "SELECT * FROM food_items WHERE id = $1 AND restaurant_id = $2 AND is_active = TRUE",
+        [id, req.restaurant.id]
+      );
+      if (itemRes.rowCount === 0) {
+        return res.status(404).json({ success: false, message: "Food item not found or unauthorized" });
+      }
+
+      const oldPhotoUrl = itemRes.rows[0].photo_url;
+      await db.query(
+        "UPDATE food_items SET photo_url = NULL, updated_at = NOW() WHERE id = $1 AND restaurant_id = $2",
+        [id, req.restaurant.id]
+      );
+
+      if (oldPhotoUrl && oldPhotoUrl.startsWith("/uploads/dishes/")) {
+        const oldPath = path.join(__dirname, "..", oldPhotoUrl);
+        if (fs.existsSync(oldPath)) {
+          try {
+            fs.unlinkSync(oldPath);
+          } catch (_) {}
+        }
+      }
+
+      return res.json({ success: true, message: "Dish photo removed" });
+    } catch (error) {
+      console.error("Owner deleteDishPhoto error:", error);
+      return res.status(500).json({ success: false, message: "Error deleting dish photo" });
     }
   },
 
@@ -326,37 +491,224 @@ const OwnerController = {
     }
   },
 
+  getTemplateById: async (req, res) => {
+    try {
+      const { id } = req.params;
+      const tRes = await db.query(
+        "SELECT * FROM thali_templates WHERE id = $1 AND restaurant_id = $2 AND is_active = TRUE",
+        [id, req.restaurant.id]
+      );
+
+      if (tRes.rowCount === 0) {
+        return res.status(404).json({ success: false, message: "Template not found" });
+      }
+
+      const template = tRes.rows[0];
+      const compsRes = await db.query(
+        `SELECT tc.*, fc.name_en as category_name
+         FROM thali_template_components tc
+         LEFT JOIN food_categories fc ON fc.id = tc.category_id
+         WHERE tc.thali_template_id = $1
+         ORDER BY tc.display_order ASC, tc.slot_number ASC`,
+        [template.id]
+      );
+
+      const compIds = compsRes.rows.map((c) => c.id);
+      let rulesMap = {};
+      if (compIds.length > 0) {
+        const rulesRes = await db.query(
+          "SELECT * FROM thali_modification_rules WHERE component_id = ANY($1)",
+          [compIds]
+        );
+        rulesRes.rows.forEach((r) => {
+          if (!rulesMap[r.component_id]) rulesMap[r.component_id] = [];
+          rulesMap[r.component_id].push(r);
+        });
+      }
+
+      const components = compsRes.rows.map((c) => ({
+        ...c,
+        modification_rules: rulesMap[c.id] || [],
+      }));
+
+      return res.json({ success: true, template: { ...template, components } });
+    } catch (error) {
+      console.error("Owner getTemplateById error:", error);
+      return res.status(500).json({ success: false, message: "Error fetching template details" });
+    }
+  },
+
   createTemplate: async (req, res) => {
     const client = await db.getClient();
     try {
-      const { name_en, standard_price, components } = req.body;
+      const { name_en, standard_price, description, components } = req.body;
 
-      if (!name_en || standard_price === undefined) {
+      if (!name_en || !name_en.trim() || standard_price === undefined) {
         return res.status(400).json({ success: false, message: "Template name and price are required" });
+      }
+
+      const parsedPrice = parseFloat(standard_price);
+      if (isNaN(parsedPrice) || parsedPrice < 0) {
+        return res.status(400).json({ success: false, message: "Price must be a valid non-negative number" });
       }
 
       await client.query("BEGIN");
 
       const tRes = await client.query(
-        `INSERT INTO thali_templates (restaurant_id, name_en, standard_price)
-         VALUES ($1, $2, $3) RETURNING *`,
-        [req.restaurant.id, name_en.trim(), parseFloat(standard_price)]
+        `INSERT INTO thali_templates (restaurant_id, name_en, standard_price, description)
+         VALUES ($1, $2, $3, $4) RETURNING *`,
+        [req.restaurant.id, name_en.trim(), parsedPrice, description ? description.trim() : null]
       );
       const template = tRes.rows[0];
 
+      const createdComponents = [];
       if (Array.isArray(components)) {
         for (let i = 0; i < components.length; i++) {
           const c = components[i];
+          const label = (c.component_label_en || c.component_name || "").trim();
+          if (!label) continue;
+
+          const cRes = await client.query(
+            `INSERT INTO thali_template_components 
+              (thali_template_id, category_id, component_label_en, slot_number, default_quantity, is_required, is_modifiable, display_order)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING *`,
+            [
+              template.id,
+              c.category_id || null,
+              label,
+              c.slot_number || i + 1,
+              parseFloat(c.default_quantity || c.quantity) || 1,
+              c.is_required !== false,
+              c.is_modifiable !== false,
+              i + 1,
+            ]
+          );
+          createdComponents.push(cRes.rows[0]);
+
+          if (Array.isArray(c.modification_rules)) {
+            for (const r of c.modification_rules) {
+              await client.query(
+                `INSERT INTO thali_modification_rules 
+                  (component_id, modification_type, price_adjustment, adjustment_basis, is_allowed)
+                 VALUES ($1, $2, $3, $4, $5)`,
+                [
+                  cRes.rows[0].id,
+                  r.modification_type,
+                  parseFloat(r.price_adjustment) || 0,
+                  r.adjustment_basis || "fixed",
+                  r.is_allowed !== false,
+                ]
+              );
+            }
+          }
+        }
+      }
+
+      // Auto-populate Hindi and Gujarati translations for template
+      await translationService.ensureTranslations(
+        client,
+        "thali_template",
+        template.id,
+        template.name_en,
+        template.description
+      );
+
+      await client.query("COMMIT");
+      return res.status(201).json({
+        success: true,
+        template: { ...template, components: createdComponents },
+      });
+    } catch (error) {
+      await client.query("ROLLBACK");
+      console.error("Owner createTemplate error:", error);
+      return res.status(500).json({ success: false, message: "Error creating thali template" });
+    } finally {
+      client.release();
+    }
+  },
+
+  updateTemplate: async (req, res) => {
+    const client = await db.getClient();
+    try {
+      const { id } = req.params;
+      const { name_en, standard_price, description, components } = req.body;
+
+      // Verify template belongs to this restaurant
+      const checkRes = await client.query(
+        "SELECT * FROM thali_templates WHERE id = $1 AND restaurant_id = $2 AND is_active = TRUE",
+        [id, req.restaurant.id]
+      );
+
+      if (checkRes.rowCount === 0) {
+        return res.status(404).json({ success: false, message: "Template not found" });
+      }
+
+      if (name_en !== undefined && (!name_en || !name_en.trim())) {
+        return res.status(400).json({ success: false, message: "Template name cannot be empty" });
+      }
+
+      let parsedPrice;
+      if (standard_price !== undefined) {
+        parsedPrice = parseFloat(standard_price);
+        if (isNaN(parsedPrice) || parsedPrice < 0) {
+          return res.status(400).json({ success: false, message: "Price must be a valid non-negative number" });
+        }
+      }
+
+      await client.query("BEGIN");
+
+      const updateFields = [];
+      const values = [];
+      let idx = 1;
+
+      if (name_en !== undefined) {
+        updateFields.push(`name_en = $${idx++}`);
+        values.push(name_en.trim());
+      }
+      if (parsedPrice !== undefined) {
+        updateFields.push(`standard_price = $${idx++}`);
+        values.push(parsedPrice);
+      }
+      if (description !== undefined) {
+        updateFields.push(`description = $${idx++}`);
+        values.push(description ? description.trim() : null);
+      }
+
+      updateFields.push(`updated_at = NOW()`);
+      values.push(id, req.restaurant.id);
+
+      const updatedTRes = await client.query(
+        `UPDATE thali_templates SET ${updateFields.join(", ")} WHERE id = $${idx++} AND restaurant_id = $${idx++} RETURNING *`,
+        values
+      );
+      const updatedTemplate = updatedTRes.rows[0];
+
+      if (Array.isArray(components)) {
+        // Delete old modification rules and components
+        await client.query(
+          "DELETE FROM thali_modification_rules WHERE component_id IN (SELECT id FROM thali_template_components WHERE thali_template_id = $1)",
+          [id]
+        );
+        await client.query(
+          "DELETE FROM thali_template_components WHERE thali_template_id = $1",
+          [id]
+        );
+
+        for (let i = 0; i < components.length; i++) {
+          const c = components[i];
+          const label = (c.component_label_en || c.component_name || "").trim();
+          if (!label) continue;
+
           const cRes = await client.query(
             `INSERT INTO thali_template_components 
               (thali_template_id, category_id, component_label_en, slot_number, default_quantity, is_required, is_modifiable, display_order)
              VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
             [
-              template.id,
+              id,
               c.category_id || null,
-              c.component_label_en.trim(),
+              label,
               c.slot_number || i + 1,
-              parseFloat(c.default_quantity) || 1,
+              parseFloat(c.default_quantity || c.quantity) || 1,
               c.is_required !== false,
               c.is_modifiable !== false,
               i + 1,
@@ -382,12 +734,39 @@ const OwnerController = {
         }
       }
 
+      // Auto-populate Hindi and Gujarati translations for template
+      await translationService.ensureTranslations(
+        client,
+        "thali_template",
+        updatedTemplate.id,
+        updatedTemplate.name_en,
+        updatedTemplate.description
+      );
+
       await client.query("COMMIT");
-      return res.status(201).json({ success: true, template });
+
+      // Fetch components for response
+      const compsRes = await client.query(
+        `SELECT tc.*, fc.name_en as category_name
+         FROM thali_template_components tc
+         LEFT JOIN food_categories fc ON fc.id = tc.category_id
+         WHERE tc.thali_template_id = $1
+         ORDER BY tc.display_order ASC, tc.slot_number ASC`,
+        [id]
+      );
+
+      return res.json({
+        success: true,
+        message: "Thali template updated successfully",
+        template: {
+          ...updatedTemplate,
+          components: compsRes.rows,
+        },
+      });
     } catch (error) {
       await client.query("ROLLBACK");
-      console.error("Owner createTemplate error:", error);
-      return res.status(500).json({ success: false, message: "Error creating thali template" });
+      console.error("Owner updateTemplate error:", error);
+      return res.status(500).json({ success: false, message: "Error updating thali template" });
     } finally {
       client.release();
     }
@@ -398,10 +777,12 @@ const OwnerController = {
     try {
       const result = await db.query(
         `SELECT dm.*, 
-          (SELECT COUNT(*) FROM daily_menu_items WHERE daily_menu_id = dm.id) as item_count
+          (SELECT COUNT(*) FROM daily_menu_items WHERE daily_menu_id = dm.id) as item_count,
+          (SELECT name_en_snapshot FROM daily_menu_items WHERE daily_menu_id = dm.id ORDER BY display_order ASC LIMIT 1) as name_en_snapshot,
+          (SELECT price FROM daily_menu_items WHERE daily_menu_id = dm.id ORDER BY display_order ASC LIMIT 1) as price
          FROM daily_menus dm
          WHERE dm.restaurant_id = $1
-         ORDER BY dm.menu_date DESC LIMIT 14`,
+         ORDER BY dm.menu_date DESC, dm.id DESC`,
         [req.restaurant.id]
       );
       return res.json({ success: true, menus: result.rows });
@@ -415,62 +796,64 @@ const OwnerController = {
     try {
       const { date } = req.params; // YYYY-MM-DD
       const menuRes = await db.query(
-        "SELECT * FROM daily_menus WHERE restaurant_id = $1 AND menu_date = $2",
+        "SELECT * FROM daily_menus WHERE restaurant_id = $1 AND menu_date = $2 ORDER BY id ASC",
         [req.restaurant.id, date]
       );
 
       if (menuRes.rowCount === 0) {
-        return res.json({ success: true, menu: null });
+        return res.json({ success: true, menu: null, menus: [] });
       }
 
-      const menu = menuRes.rows[0];
-
-      // Fetch items
-      const itemsRes = await db.query(
-        `SELECT dmi.*, tt.name_en as template_name
-         FROM daily_menu_items dmi
-         LEFT JOIN thali_templates tt ON tt.id = dmi.thali_template_id
-         WHERE dmi.daily_menu_id = $1
-         ORDER BY dmi.display_order ASC`,
-        [menu.id]
-      );
-
-      const items = [];
-      for (const item of itemsRes.rows) {
-        const compsRes = await db.query(
-          `SELECT dmc.*, fi.name_en as food_name, fi.price as food_price
-           FROM daily_menu_item_components dmc
-           LEFT JOIN food_items fi ON fi.id = dmc.food_item_id
-           WHERE dmc.daily_menu_item_id = $1
-           ORDER BY dmc.display_order ASC, dmc.slot_number ASC`,
-          [item.id]
+      const menus = [];
+      for (const menu of menuRes.rows) {
+        const itemsRes = await db.query(
+          `SELECT dmi.*, tt.name_en as template_name
+           FROM daily_menu_items dmi
+           LEFT JOIN thali_templates tt ON tt.id = dmi.thali_template_id
+           WHERE dmi.daily_menu_id = $1
+           ORDER BY dmi.display_order ASC`,
+          [menu.id]
         );
 
-        const compIds = compsRes.rows.map((c) => c.id);
-        let rulesMap = {};
-        if (compIds.length > 0) {
-          const rulesRes = await db.query(
-            "SELECT * FROM daily_menu_modification_rules WHERE daily_menu_item_id = $1",
+        const items = [];
+        for (const item of itemsRes.rows) {
+          const compsRes = await db.query(
+            `SELECT dmc.*, fi.name_en as food_name, fi.price as food_price
+             FROM daily_menu_item_components dmc
+             LEFT JOIN food_items fi ON fi.id = dmc.food_item_id
+             WHERE dmc.daily_menu_item_id = $1
+             ORDER BY dmc.display_order ASC, dmc.slot_number ASC`,
             [item.id]
           );
-          rulesRes.rows.forEach((r) => {
-            if (!rulesMap[r.component_id]) rulesMap[r.component_id] = [];
-            rulesMap[r.component_id].push(r);
+
+          const compIds = compsRes.rows.map((c) => c.id);
+          let rulesMap = {};
+          if (compIds.length > 0) {
+            const rulesRes = await db.query(
+              "SELECT * FROM daily_menu_modification_rules WHERE daily_menu_item_id = $1",
+              [item.id]
+            );
+            rulesRes.rows.forEach((r) => {
+              if (!rulesMap[r.component_id]) rulesMap[r.component_id] = [];
+              rulesMap[r.component_id].push(r);
+            });
+          }
+
+          const components = compsRes.rows.map((c) => ({
+            ...c,
+            modification_rules: rulesMap[c.id] || [],
+          }));
+
+          items.push({
+            ...item,
+            components,
           });
         }
 
-        const components = compsRes.rows.map((c) => ({
-          ...c,
-          modification_rules: rulesMap[c.id] || [],
-        }));
-
-        items.push({
-          ...item,
-          components,
-        });
+        menus.push({ ...menu, items });
       }
 
-      return res.json({ success: true, menu: { ...menu, items } });
+      return res.json({ success: true, menus, menu: menus[0] });
     } catch (error) {
       console.error("Owner getDailyMenuByDate error:", error);
       return res.status(500).json({ success: false, message: "Error fetching daily menu" });
@@ -485,19 +868,6 @@ const OwnerController = {
 
       if (!menu_date) {
         return res.status(400).json({ success: false, message: "Menu date is required" });
-      }
-
-      // Check existing menu for date
-      const existing = await client.query(
-        "SELECT id, status FROM daily_menus WHERE restaurant_id = $1 AND menu_date = $2",
-        [req.restaurant.id, menu_date]
-      );
-
-      if (existing.rowCount > 0) {
-        return res.status(400).json({
-          success: false,
-          message: `A menu for date ${menu_date} already exists (${existing.rows[0].status})`,
-        });
       }
 
       await client.query("BEGIN");
@@ -590,34 +960,70 @@ const OwnerController = {
             }
           }
         }
-      } else if (template_id) {
-        // Initialize from template
-        const tRes = await client.query(
-          "SELECT * FROM thali_templates WHERE id = $1 AND restaurant_id = $2",
-          [template_id, req.restaurant.id]
-        );
-
-        if (tRes.rowCount > 0) {
-          const tmpl = tRes.rows[0];
-          const itemRes = await client.query(
-            `INSERT INTO daily_menu_items (daily_menu_id, thali_template_id, name_en_snapshot, price, is_available, display_order)
-             VALUES ($1, $2, $3, $4, TRUE, 1) RETURNING id`,
-            [newMenu.id, tmpl.id, tmpl.name_en, tmpl.standard_price]
+      } else {
+        // Initialize from specified template or fallback to restaurant's template
+        let targetTemplateId = template_id;
+        if (!targetTemplateId) {
+          const defT = await client.query(
+            "SELECT id FROM thali_templates WHERE restaurant_id = $1 AND is_active = TRUE ORDER BY id ASC LIMIT 1",
+            [req.restaurant.id]
           );
-          const newItemId = itemRes.rows[0].id;
-
-          const comps = await client.query(
-            "SELECT * FROM thali_template_components WHERE thali_template_id = $1",
-            [tmpl.id]
-          );
-
-          for (const c of comps.rows) {
-            await client.query(
-              `INSERT INTO daily_menu_item_components 
-                (daily_menu_item_id, food_item_id, component_name_snapshot, slot_number, quantity, is_required, is_modifiable, display_order)
-               VALUES ($1, NULL, $2, $3, $4, $5, $6, $7)`,
-              [newItemId, c.component_label_en, c.slot_number, c.default_quantity, c.is_required, c.is_modifiable, c.display_order]
+          if (defT.rowCount > 0) {
+            targetTemplateId = defT.rows[0].id;
+          } else {
+            // Auto-create standard starter template if restaurant has none
+            const newTmplRes = await client.query(
+              `INSERT INTO thali_templates (restaurant_id, name_en, standard_price, is_active)
+               VALUES ($1, 'Standard Daily Thali', 120.00, TRUE) RETURNING id`,
+              [req.restaurant.id]
             );
+            targetTemplateId = newTmplRes.rows[0].id;
+            const starterComponents = [
+              { label: 'Phulka Roti (4 pcs)', slot: 1, qty: 4, order: 1 },
+              { label: 'Dry Sabzi', slot: 2, qty: 1, order: 2 },
+              { label: 'Gravy Sabzi', slot: 3, qty: 1, order: 3 },
+              { label: 'Dal / Kadhi', slot: 4, qty: 1, order: 4 },
+              { label: 'Steamed Rice', slot: 5, qty: 1, order: 5 },
+            ];
+            for (const sc of starterComponents) {
+              await client.query(
+                `INSERT INTO thali_template_components 
+                  (thali_template_id, component_label_en, slot_number, default_quantity, is_required, is_modifiable, display_order)
+                 VALUES ($1, $2, $3, $4, TRUE, TRUE, $5)`,
+                [targetTemplateId, sc.label, sc.slot, sc.qty, sc.order]
+              );
+            }
+          }
+        }
+
+        if (targetTemplateId) {
+          const tRes = await client.query(
+            "SELECT * FROM thali_templates WHERE id = $1 AND restaurant_id = $2",
+            [targetTemplateId, req.restaurant.id]
+          );
+
+          if (tRes.rowCount > 0) {
+            const tmpl = tRes.rows[0];
+            const itemRes = await client.query(
+              `INSERT INTO daily_menu_items (daily_menu_id, thali_template_id, name_en_snapshot, price, is_available, display_order)
+               VALUES ($1, $2, $3, $4, TRUE, 1) RETURNING id`,
+              [newMenu.id, tmpl.id, tmpl.name_en, tmpl.standard_price]
+            );
+            const newItemId = itemRes.rows[0].id;
+
+            const comps = await client.query(
+              "SELECT * FROM thali_template_components WHERE thali_template_id = $1",
+              [tmpl.id]
+            );
+
+            for (const c of comps.rows) {
+              await client.query(
+                `INSERT INTO daily_menu_item_components 
+                  (daily_menu_item_id, food_item_id, component_name_snapshot, slot_number, quantity, is_required, is_modifiable, display_order)
+                 VALUES ($1, NULL, $2, $3, $4, $5, $6, $7)`,
+                [newItemId, c.component_label_en, c.slot_number, c.default_quantity, c.is_required, c.is_modifiable, c.display_order]
+              );
+            }
           }
         }
       }
@@ -667,6 +1073,16 @@ const OwnerController = {
         [id]
       );
 
+      // Notify customers linked to this restaurant
+      try {
+        await NotificationService.notifyNewMenuPosted(db, {
+          dailyMenu: result.rows[0],
+          restaurant: req.restaurant,
+        });
+      } catch (notifErr) {
+        console.error("Error notifying customers of new menu:", notifErr);
+      }
+
       return res.json({
         success: true,
         message: "Daily menu published successfully! Customers can now order.",
@@ -678,25 +1094,293 @@ const OwnerController = {
     }
   },
 
+  // Unpublish daily menu
+  unpublishDailyMenu: async (req, res) => {
+    try {
+      const { id } = req.params;
+
+      // Verify menu belongs to this restaurant
+      const checkRes = await db.query(
+        "SELECT * FROM daily_menus WHERE id = $1 AND restaurant_id = $2",
+        [id, req.restaurant.id]
+      );
+
+      if (checkRes.rowCount === 0) {
+        return res.status(404).json({ success: false, message: "Daily menu not found" });
+      }
+
+      const menu = checkRes.rows[0];
+      if (menu.status !== "published") {
+        return res.status(400).json({
+          success: false,
+          message: "Menu is not currently published",
+        });
+      }
+
+      const result = await db.query(
+        `UPDATE daily_menus 
+         SET status = 'draft', published_at = NULL, updated_at = NOW() 
+         WHERE id = $1 RETURNING *`,
+        [id]
+      );
+
+      return res.json({
+        success: true,
+        message: "Daily menu unpublished successfully! Customers can no longer place new orders for it.",
+        menu: result.rows[0],
+      });
+    } catch (error) {
+      console.error("Owner unpublishDailyMenu error:", error);
+      return res.status(500).json({ success: false, message: "Error unpublishing daily menu" });
+    }
+  },
+
+  // Get daily menu by ID
+  getDailyMenuById: async (req, res) => {
+    try {
+      const { id } = req.params;
+      const menuRes = await db.query(
+        "SELECT * FROM daily_menus WHERE id = $1 AND restaurant_id = $2",
+        [id, req.restaurant.id]
+      );
+
+      if (menuRes.rowCount === 0) {
+        return res.status(404).json({ success: false, message: "Daily menu not found" });
+      }
+
+      const menu = menuRes.rows[0];
+
+      // Fetch items
+      const itemsRes = await db.query(
+        `SELECT dmi.*, tt.name_en as template_name
+         FROM daily_menu_items dmi
+         LEFT JOIN thali_templates tt ON tt.id = dmi.thali_template_id
+         WHERE dmi.daily_menu_id = $1
+         ORDER BY dmi.display_order ASC`,
+        [menu.id]
+      );
+
+      const items = [];
+      for (const item of itemsRes.rows) {
+        const compsRes = await db.query(
+          `SELECT dmc.*, fi.name_en as food_name, fi.price as food_price
+           FROM daily_menu_item_components dmc
+           LEFT JOIN food_items fi ON fi.id = dmc.food_item_id
+           WHERE dmc.daily_menu_item_id = $1
+           ORDER BY dmc.display_order ASC, dmc.slot_number ASC`,
+          [item.id]
+        );
+
+        const compIds = compsRes.rows.map((c) => c.id);
+        let rulesMap = {};
+        if (compIds.length > 0) {
+          const rulesRes = await db.query(
+            "SELECT * FROM daily_menu_modification_rules WHERE daily_menu_item_id = $1",
+            [item.id]
+          );
+          rulesRes.rows.forEach((r) => {
+            if (!rulesMap[r.component_id]) rulesMap[r.component_id] = [];
+            rulesMap[r.component_id].push(r);
+          });
+        }
+
+        const components = compsRes.rows.map((c) => ({
+          ...c,
+          modification_rules: rulesMap[c.id] || [],
+        }));
+
+        items.push({
+          ...item,
+          components,
+        });
+      }
+
+      return res.json({ success: true, menu: { ...menu, items } });
+    } catch (error) {
+      console.error("Owner getDailyMenuById error:", error);
+      return res.status(500).json({ success: false, message: "Error fetching daily menu details" });
+    }
+  },
+
+  // Update daily menu (works for both draft and published menus)
+  updateDailyMenu: async (req, res) => {
+    const client = await db.getClient();
+    try {
+      const { id } = req.params;
+      const { thali_template_id, price, name_en_snapshot, components } = req.body;
+
+      // Verify menu belongs to this restaurant
+      const checkRes = await client.query(
+        "SELECT * FROM daily_menus WHERE id = $1 AND restaurant_id = $2",
+        [id, req.restaurant.id]
+      );
+
+      if (checkRes.rowCount === 0) {
+        return res.status(404).json({ success: false, message: "Daily menu not found" });
+      }
+
+      let parsedPrice;
+      if (price !== undefined) {
+        parsedPrice = parseFloat(price);
+        if (isNaN(parsedPrice) || parsedPrice < 0) {
+          return res.status(400).json({ success: false, message: "Price must be a valid non-negative number" });
+        }
+      }
+
+      await client.query("BEGIN");
+
+      // Update menu timestamp
+      await client.query("UPDATE daily_menus SET updated_at = NOW() WHERE id = $1", [id]);
+
+      // Find or create daily menu item
+      const itemRes = await client.query(
+        "SELECT * FROM daily_menu_items WHERE daily_menu_id = $1 ORDER BY display_order ASC LIMIT 1",
+        [id]
+      );
+
+      let dmiId;
+      if (itemRes.rowCount > 0) {
+        dmiId = itemRes.rows[0].id;
+        const updates = [];
+        const vals = [];
+        let vIdx = 1;
+
+        if (parsedPrice !== undefined) {
+          updates.push(`price = $${vIdx++}`);
+          vals.push(parsedPrice);
+        }
+        if (name_en_snapshot !== undefined && name_en_snapshot.trim()) {
+          updates.push(`name_en_snapshot = $${vIdx++}`);
+          vals.push(name_en_snapshot.trim());
+        }
+        if (thali_template_id !== undefined) {
+          updates.push(`thali_template_id = $${vIdx++}`);
+          vals.push(thali_template_id ? parseInt(thali_template_id, 10) : null);
+        }
+
+        if (updates.length > 0) {
+          updates.push(`updated_at = NOW()`);
+          vals.push(dmiId);
+          await client.query(
+            `UPDATE daily_menu_items SET ${updates.join(", ")} WHERE id = $${vIdx}`,
+            vals
+          );
+        }
+      } else {
+        const insertRes = await client.query(
+          `INSERT INTO daily_menu_items (daily_menu_id, thali_template_id, name_en_snapshot, price, is_available, display_order)
+           VALUES ($1, $2, $3, $4, TRUE, 1) RETURNING id`,
+          [id, thali_template_id || null, (name_en_snapshot || "Daily Thali").trim(), parsedPrice || 0]
+        );
+        dmiId = insertRes.rows[0].id;
+      }
+
+      // If components provided, replace components
+      if (Array.isArray(components)) {
+        await client.query("DELETE FROM daily_menu_modification_rules WHERE daily_menu_item_id = $1", [dmiId]);
+        await client.query("DELETE FROM daily_menu_item_components WHERE daily_menu_item_id = $1", [dmiId]);
+
+        for (let i = 0; i < components.length; i++) {
+          const c = components[i];
+          const label = (c.component_name_snapshot || c.component_label_en || c.food_name || "").trim();
+          if (!label) continue;
+
+          const compRes = await client.query(
+            `INSERT INTO daily_menu_item_components 
+              (daily_menu_item_id, food_item_id, component_name_snapshot, slot_number, quantity, is_required, is_modifiable, is_muted, display_order)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING id`,
+            [
+              dmiId,
+              c.food_item_id || null,
+              label,
+              c.slot_number || i + 1,
+              parseFloat(c.quantity || c.default_quantity) || 1,
+              c.is_required !== false,
+              c.is_modifiable !== false,
+              c.is_muted === true,
+              i + 1,
+            ]
+          );
+
+          if (Array.isArray(c.modification_rules)) {
+            for (const r of c.modification_rules) {
+              await client.query(
+                `INSERT INTO daily_menu_modification_rules 
+                  (daily_menu_item_id, component_id, modification_type, price_adjustment, adjustment_basis, is_allowed)
+                 VALUES ($1, $2, $3, $4, $5, $6)`,
+                [
+                  dmiId,
+                  compRes.rows[0].id,
+                  r.modification_type,
+                  parseFloat(r.price_adjustment) || 0,
+                  r.adjustment_basis || "fixed",
+                  r.is_allowed !== false,
+                ]
+              );
+            }
+          }
+        }
+      }
+
+      await client.query("COMMIT");
+
+      // Fetch updated menu details
+      const updatedMenuRes = await db.query("SELECT * FROM daily_menus WHERE id = $1", [id]);
+      const compsRes = await db.query(
+        "SELECT * FROM daily_menu_item_components WHERE daily_menu_item_id = $1 ORDER BY display_order ASC",
+        [dmiId]
+      );
+
+      return res.json({
+        success: true,
+        message: "Daily menu updated successfully",
+        menu: {
+          ...updatedMenuRes.rows[0],
+          items: [
+            {
+              id: dmiId,
+              price: parsedPrice,
+              name_en_snapshot,
+              components: compsRes.rows,
+            },
+          ],
+        },
+      });
+    } catch (error) {
+      await client.query("ROLLBACK");
+      console.error("Owner updateDailyMenu error:", error);
+      return res.status(500).json({ success: false, message: "Error updating daily menu" });
+    } finally {
+      client.release();
+    }
+  },
+
   // 6. Orders
   getOrders: async (req, res) => {
     try {
-      const { status } = req.query; // 'pending', 'delivered', 'cancelled'
+      const { status, date } = req.query; // 'pending', 'delivered', 'cancelled', and optional YYYY-MM-DD
       let query = `
         SELECT o.*, 
-          u.name as customer_name, u.phone as customer_phone,
+          COALESCE(u.name, o.guest_customer_name, 'New Customer') as customer_name,
+          COALESCE(u.phone, o.guest_contact_phone, '') as customer_phone,
           p.payment_method, p.payment_status, p.verification_status, p.amount as payment_amount,
           p.verified_at, p.refund_status
         FROM orders o
-        JOIN users u ON u.id = o.customer_id
+        LEFT JOIN users u ON u.id = o.customer_id
         LEFT JOIN payments p ON p.order_id = o.id
         WHERE o.restaurant_id = $1
       `;
       const params = [req.restaurant.id];
+      let idx = 2;
 
       if (status) {
-        query += ` AND o.order_status = $2`;
+        query += ` AND o.order_status = $${idx++}`;
         params.push(status);
+      }
+
+      if (date) {
+        query += ` AND (o.created_at AT TIME ZONE 'Asia/Kolkata')::DATE = $${idx++}::DATE`;
+        params.push(date);
       }
 
       query += ` ORDER BY o.created_at DESC`;
@@ -721,6 +1405,13 @@ const OwnerController = {
 
       const orders = ordersRes.rows.map((o) => ({
         ...o,
+        customer_id: o.customer_id || 1,
+        user_id: o.customer_id || 1,
+        customer_name: o.customer_name || 'New Customer',
+        customer_phone: o.customer_phone || '',
+        is_manual_order: Boolean(o.is_manual_order),
+        status: o.order_status,
+        total_price: o.total_amount,
         items: itemsMap[o.id] || [],
       }));
 
@@ -956,6 +1647,18 @@ const OwnerController = {
         [req.user.id, req.restaurant.id, id, JSON.stringify({ reason })]
       );
 
+      // Notify customer and owner of cancellation
+      try {
+        await NotificationService.notifyOrderCancelled(client, {
+          order: updated.rows[0],
+          restaurant: req.restaurant,
+          customerId: order.customer_id,
+          reason,
+        });
+      } catch (notifErr) {
+        console.error("Error sending order cancelled notification:", notifErr);
+      }
+
       await client.query("COMMIT");
 
       return res.json({
@@ -972,12 +1675,119 @@ const OwnerController = {
     }
   },
 
-  // 7. Daily Reports
+  // Revive / Restore cancelled order back to active/pending status
+  reviveOrder: async (req, res) => {
+    const client = await db.getClient();
+    try {
+      const { id } = req.params;
+
+      await client.query("BEGIN");
+
+      const orderRes = await client.query(
+        "SELECT * FROM orders WHERE id = $1 AND restaurant_id = $2 FOR UPDATE",
+        [id, req.restaurant.id]
+      );
+
+      if (orderRes.rowCount === 0) {
+        await client.query("ROLLBACK");
+        return res.status(404).json({ success: false, message: "Order not found" });
+      }
+
+      const order = orderRes.rows[0];
+      if (order.order_status !== "cancelled") {
+        await client.query("ROLLBACK");
+        return res.status(400).json({
+          success: false,
+          message: `Cannot revive order with status '${order.order_status}'. Only cancelled orders can be revived.`,
+        });
+      }
+
+      const updated = await client.query(
+        `UPDATE orders 
+         SET order_status = 'pending', cancelled_by = NULL, cancellation_reason = NULL, cancelled_at = NULL
+         WHERE id = $1 RETURNING *`,
+        [id]
+      );
+
+      await client.query(
+        `INSERT INTO audit_events (actor_user_id, restaurant_id, event_type, entity_type, entity_id, details)
+         VALUES ($1, $2, 'order_revived', 'order', $3, $4)`,
+        [req.user.id, req.restaurant.id, id, JSON.stringify({ previous_status: "cancelled", restored_status: "pending" })]
+      );
+
+      // Notify restaurant owner of order revival
+      try {
+        await NotificationService.notifyOrderRevived(client, {
+          order: updated.rows[0],
+          restaurant: req.restaurant,
+        });
+      } catch (notifErr) {
+        console.error("Error sending order revived notification:", notifErr);
+      }
+
+      await client.query("COMMIT");
+
+      return res.json({
+        success: true,
+        message: "Order revived successfully and restored to pending status.",
+        order: updated.rows[0],
+      });
+    } catch (error) {
+      await client.query("ROLLBACK");
+      console.error("Owner reviveOrder error:", error);
+      return res.status(500).json({ success: false, message: "Error reviving order" });
+    } finally {
+      client.release();
+    }
+  },
+
+  // 7. Menu History
+  getMenuHistory: async (req, res) => {
+    try {
+      const restaurantId = req.restaurant.id;
+      const page = Math.max(1, parseInt(req.query.page, 10) || 1);
+      const limit = Math.min(100, Math.max(1, parseInt(req.query.limit, 10) || 30));
+      const offset = (page - 1) * limit;
+
+      const menusRes = await db.query(
+        `SELECT dm.id, dm.menu_date, dm.status, dm.published_at, dm.created_at,
+                (SELECT COUNT(*) FROM daily_menu_items WHERE daily_menu_id = dm.id) as item_count,
+                (SELECT dmi.name_en_snapshot FROM daily_menu_items dmi WHERE dmi.daily_menu_id = dm.id ORDER BY dmi.display_order ASC LIMIT 1) as name_en_snapshot,
+                (SELECT dmi.price FROM daily_menu_items dmi WHERE dmi.daily_menu_id = dm.id ORDER BY dmi.display_order ASC LIMIT 1) as price
+         FROM daily_menus dm
+         WHERE dm.restaurant_id = $1
+         ORDER BY dm.menu_date DESC, dm.id DESC
+         LIMIT $2 OFFSET $3`,
+        [restaurantId, limit, offset]
+      );
+
+      const countRes = await db.query(
+        "SELECT COUNT(*) FROM daily_menus WHERE restaurant_id = $1",
+        [restaurantId]
+      );
+
+      return res.json({
+        success: true,
+        menus: menusRes.rows,
+        pagination: {
+          page,
+          limit,
+          total: parseInt(countRes.rows[0].count, 10),
+          pages: Math.ceil(parseInt(countRes.rows[0].count, 10) / limit),
+        },
+      });
+    } catch (error) {
+      console.error("Owner getMenuHistory error:", error);
+      return res.status(500).json({ success: false, message: "Error fetching menu history" });
+    }
+  },
+
+  // 8. Daily Reports
   getDailyReports: async (req, res) => {
     try {
       const reports = await db.query(
         `SELECT 
-          o.created_at::DATE as service_date,
+          (o.created_at AT TIME ZONE 'Asia/Kolkata')::DATE as service_date,
           COUNT(*) as total_orders,
           COUNT(*) FILTER (WHERE o.order_status = 'delivered') as delivered_orders,
           COUNT(*) FILTER (WHERE o.order_status = 'cancelled') as cancelled_orders,
@@ -987,7 +1797,7 @@ const OwnerController = {
          FROM orders o
          LEFT JOIN payments p ON p.order_id = o.id
          WHERE o.restaurant_id = $1
-         GROUP BY o.created_at::DATE
+         GROUP BY (o.created_at AT TIME ZONE 'Asia/Kolkata')::DATE
          ORDER BY service_date DESC`,
         [req.restaurant.id]
       );
@@ -996,6 +1806,382 @@ const OwnerController = {
     } catch (error) {
       console.error("Owner getDailyReports error:", error);
       return res.status(500).json({ success: false, message: "Error generating reports" });
+    }
+  },
+
+  // 9. Manual Orders & Customer Lookup
+  getCustomers: async (req, res) => {
+    try {
+      const { search } = req.query;
+      let query = `
+        SELECT id, name, phone, preferred_language, created_at
+        FROM users
+        WHERE role = 'customer' AND is_active = TRUE
+      `;
+      const params = [];
+      if (search && search.trim().length > 0) {
+        query += ` AND (name ILIKE $1 OR phone ILIKE $1)`;
+        params.push(`%${search.trim()}%`);
+      }
+      query += ` ORDER BY name ASC, id ASC`;
+      const result = await db.query(query, params);
+      return res.json({ success: true, customers: result.rows });
+    } catch (error) {
+      console.error("Owner getCustomers error:", error);
+      return res.status(500).json({ success: false, message: "Error fetching customers" });
+    }
+  },
+
+  createManualOrder: async (req, res) => {
+    const client = await db.getClient();
+    try {
+      if (req.restaurant.approval_status !== "approved") {
+        return res.status(403).json({
+          success: false,
+          message: "Restaurant is not approved or currently inactive",
+        });
+      }
+
+      const {
+        is_new_customer,
+        customer_id,
+        guest_name,
+        guest_phone,
+        items,
+        addons,
+        payment_method = "cash",
+        payment_status = "pending",
+        delivery_address,
+        delivery_instructions,
+      } = req.body;
+
+      if (!["cash", "upi"].includes(payment_method)) {
+        return res.status(400).json({
+          success: false,
+          message: "Valid payment method ('cash' or 'upi') is required",
+        });
+      }
+
+      if ((!items || items.length === 0) && (!addons || addons.length === 0)) {
+        return res.status(400).json({
+          success: false,
+          message: "Your order must contain at least one item",
+        });
+      }
+
+      const restaurantId = req.restaurant.id;
+      const isGuest = Boolean(is_new_customer);
+
+      let customerObj = null;
+      let dbCustomerId = null;
+      let guestCustomerName = null;
+      let guestContactPhone = null;
+
+      if (isGuest) {
+        dbCustomerId = null;
+        guestCustomerName = guest_name && guest_name.trim() ? guest_name.trim() : "New Customer";
+        guestContactPhone = guest_phone && guest_phone.trim() ? guest_phone.trim() : null;
+      } else {
+        if (!customer_id) {
+          return res.status(400).json({
+            success: false,
+            message: "Customer ID is required for existing customer order",
+          });
+        }
+
+        const custRes = await client.query(
+          "SELECT id, name, phone, preferred_language FROM users WHERE id = $1 AND role = 'customer' AND is_active = TRUE",
+          [customer_id]
+        );
+
+        if (custRes.rowCount === 0) {
+          return res.status(400).json({
+            success: false,
+            message: "Invalid customer selected",
+          });
+        }
+        customerObj = custRes.rows[0];
+        dbCustomerId = customerObj.id;
+      }
+
+      await client.query("BEGIN");
+
+      // Verify today's published menu exists if thali items are ordered
+      const todayStr = getTodayDateString();
+      if (Array.isArray(items) && items.length > 0) {
+        const anyMenuRes = await client.query(
+          "SELECT id FROM daily_menus WHERE restaurant_id = $1 AND (menu_date = $2 OR menu_date = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::DATE) AND status = 'published' LIMIT 1",
+          [restaurantId, todayStr]
+        );
+
+        if (anyMenuRes.rowCount === 0) {
+          await client.query("ROLLBACK");
+          return res.status(400).json({
+            success: false,
+            message: "Today's menu is no longer available for ordering",
+          });
+        }
+      }
+
+      // Authoritative pricing calculations
+      let calculatedSubtotal = 0;
+      const orderItemsToInsert = [];
+
+      // Process Thali items
+      if (Array.isArray(items)) {
+        for (const itm of items) {
+          const qty = parseInt(itm.quantity, 10);
+          if (isNaN(qty) || qty <= 0) continue;
+
+          const dmiRes = await client.query(
+            `SELECT dmi.* FROM daily_menu_items dmi
+             JOIN daily_menus dm ON dm.id = dmi.daily_menu_id
+             WHERE dmi.id = $1 AND dm.restaurant_id = $2
+             AND (dm.menu_date = $3 OR dm.menu_date = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::DATE)
+             AND dm.status = 'published' AND dmi.is_available = TRUE`,
+            [itm.daily_menu_item_id, restaurantId, todayStr]
+          );
+
+          if (dmiRes.rowCount === 0) {
+            await client.query("ROLLBACK");
+            return res.status(400).json({
+              success: false,
+              message: `Thali item #${itm.daily_menu_item_id} is unavailable`,
+            });
+          }
+
+          const dmi = dmiRes.rows[0];
+          let itemUnitPrice = parseFloat(dmi.price);
+          let adjustmentsTotal = 0;
+          const validAdjustments = [];
+
+          if (Array.isArray(itm.adjustments)) {
+            for (const adj of itm.adjustments) {
+              const ruleRes = await client.query(
+                `SELECT * FROM daily_menu_modification_rules 
+                 WHERE daily_menu_item_id = $1 AND component_id = $2 AND modification_type = $3 AND is_allowed = TRUE`,
+                [dmi.id, adj.component_id, adj.type]
+              );
+
+              if (ruleRes.rowCount > 0) {
+                const rule = ruleRes.rows[0];
+                const adjAmount = parseFloat(rule.price_adjustment);
+                adjustmentsTotal += adjAmount;
+                validAdjustments.push({
+                  adjustment_type: adjAmount < 0 ? "discount" : "extra_charge",
+                  description_snapshot: `${rule.modification_type} adjustment`,
+                  amount: Math.abs(adjAmount),
+                });
+              }
+            }
+          }
+
+          const effectiveUnitPrice = Math.max(0, itemUnitPrice + adjustmentsTotal);
+          const lineSubtotal = effectiveUnitPrice * qty;
+          calculatedSubtotal += lineSubtotal;
+
+          orderItemsToInsert.push({
+            item_type: "thali",
+            daily_menu_item_id: dmi.id,
+            food_item_id: null,
+            item_name_snapshot: dmi.name_en_snapshot,
+            quantity: qty,
+            unit_price: effectiveUnitPrice,
+            subtotal: lineSubtotal,
+            adjustments: validAdjustments,
+          });
+        }
+      }
+
+      // Process Addon items
+      if (Array.isArray(addons)) {
+        for (const ad of addons) {
+          const qty = parseInt(ad.quantity, 10);
+          if (isNaN(qty) || qty <= 0) continue;
+
+          const fiRes = await client.query(
+            "SELECT * FROM food_items WHERE id = $1 AND restaurant_id = $2 AND is_available = TRUE AND is_active = TRUE AND is_visible = TRUE",
+            [ad.food_item_id, restaurantId]
+          );
+
+          if (fiRes.rowCount === 0) {
+            await client.query("ROLLBACK");
+            return res.status(400).json({
+              success: false,
+              message: `Addon item #${ad.food_item_id} is unavailable`,
+            });
+          }
+
+          const fi = fiRes.rows[0];
+          const unitPrice = parseFloat(fi.price);
+          const lineSubtotal = unitPrice * qty;
+          calculatedSubtotal += lineSubtotal;
+
+          orderItemsToInsert.push({
+            item_type: "extra_item",
+            daily_menu_item_id: null,
+            food_item_id: fi.id,
+            item_name_snapshot: fi.name_en,
+            quantity: qty,
+            unit_price: unitPrice,
+            subtotal: lineSubtotal,
+            adjustments: [],
+          });
+        }
+      }
+
+      if (orderItemsToInsert.length === 0) {
+        await client.query("ROLLBACK");
+        return res.status(400).json({ success: false, message: "No valid items selected for order" });
+      }
+
+      const deliveryCharge = 0.00;
+      const discountAmount = 0.00;
+      const totalAmount = calculatedSubtotal + deliveryCharge - discountAmount;
+
+      const resolvedAddress = delivery_address && delivery_address.address_line
+        ? delivery_address
+        : {
+            recipient_name: isGuest ? guestCustomerName : customerObj.name,
+            phone: isGuest ? (guestContactPhone || "") : customerObj.phone,
+            address_line: "Manual Call-in / Counter Order",
+          };
+
+      // 1. Insert order
+      const orderRes = await client.query(
+        `INSERT INTO orders 
+          (customer_id, restaurant_id, order_status, is_manual_order, order_source, created_by_user_id,
+           guest_customer_name, guest_contact_phone, delivery_address_snapshot, delivery_instructions,
+           subtotal, discount_amount, delivery_charge, total_amount)
+         VALUES ($1, $2, 'pending', TRUE, 'manual', $3, $4, $5, $6, $7, $8, $9, $10, $11)
+         RETURNING *`,
+        [
+          dbCustomerId,
+          restaurantId,
+          req.user.id,
+          guestCustomerName,
+          guestContactPhone,
+          JSON.stringify(resolvedAddress),
+          delivery_instructions ? delivery_instructions.trim() : null,
+          calculatedSubtotal,
+          discountAmount,
+          deliveryCharge,
+          totalAmount,
+        ]
+      );
+      const order = orderRes.rows[0];
+
+      // 2. Insert order items
+      for (const item of orderItemsToInsert) {
+        const oiRes = await client.query(
+          `INSERT INTO order_items 
+            (order_id, item_type, daily_menu_item_id, food_item_id, item_name_snapshot, quantity, unit_price, subtotal)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8) RETURNING id`,
+          [
+            order.id,
+            item.item_type,
+            item.daily_menu_item_id,
+            item.food_item_id,
+            item.item_name_snapshot,
+            item.quantity,
+            item.unit_price,
+            item.subtotal,
+          ]
+        );
+        const orderItemId = oiRes.rows[0].id;
+
+        for (const adj of item.adjustments) {
+          await client.query(
+            `INSERT INTO order_item_price_adjustments (order_item_id, adjustment_type, description_snapshot, amount)
+             VALUES ($1, $2, $3, $4)`,
+            [orderItemId, adj.adjustment_type, adj.description_snapshot, adj.amount]
+          );
+        }
+      }
+
+      // 3. Insert payment record
+      const isPaid = payment_status === "paid";
+      let paymentRecord = null;
+      if (payment_method === "cash") {
+        const pRes = await client.query(
+          `INSERT INTO payments 
+            (order_id, payment_method, payment_status, verification_status, amount, verified_at)
+           VALUES ($1, 'cash', $2, 'not_required', $3, $4) RETURNING *`,
+          [order.id, isPaid ? "paid" : "pending", totalAmount, isPaid ? new Date() : null]
+        );
+        paymentRecord = pRes.rows[0];
+      } else {
+        const pRes = await client.query(
+          `INSERT INTO payments 
+            (order_id, payment_method, payment_status, verification_status, amount, provider_name, verified_at)
+           VALUES ($1, 'upi', $2, $3, $4, 'Direct UPI', $5) RETURNING *`,
+          [
+            order.id,
+            isPaid ? "paid" : "pending",
+            isPaid ? "verified" : "pending",
+            totalAmount,
+            isPaid ? new Date() : null,
+          ]
+        );
+        paymentRecord = pRes.rows[0];
+      }
+
+      // 4. Audit event
+      await client.query(
+        `INSERT INTO audit_events (actor_user_id, restaurant_id, event_type, entity_type, entity_id, details)
+         VALUES ($1, $2, 'order_created_manual', 'order', $3, $4)`,
+        [
+          req.user.id,
+          restaurantId,
+          order.id,
+          JSON.stringify({
+            is_new_customer: isGuest,
+            customer_id: dbCustomerId,
+            total_amount: totalAmount,
+            created_by: req.user.id,
+          }),
+        ]
+      );
+
+      // 5. Notify customer if existing user
+      if (customerObj) {
+        try {
+          await NotificationService.notifyOrderPlaced(client, {
+            order: { ...order, payment_method },
+            restaurant: req.restaurant,
+            customer: customerObj,
+          });
+        } catch (notifErr) {
+          console.error("Error creating manual order notification:", notifErr);
+        }
+      }
+
+      await client.query("COMMIT");
+
+      const formattedOrder = {
+        ...order,
+        customer_id: order.customer_id || 1,
+        user_id: order.customer_id || 1,
+        customer_name: isGuest ? guestCustomerName : customerObj.name,
+        customer_phone: isGuest ? (guestContactPhone || "") : customerObj.phone,
+        status: order.order_status,
+        total_price: order.total_amount,
+        is_manual_order: true,
+        items: orderItemsToInsert,
+      };
+
+      return res.status(201).json({
+        success: true,
+        message: "Manual order created successfully",
+        order: formattedOrder,
+        payment: paymentRecord,
+      });
+    } catch (error) {
+      await client.query("ROLLBACK");
+      console.error("Owner createManualOrder error:", error);
+      return res.status(500).json({ success: false, message: "Error creating manual order" });
+    } finally {
+      client.release();
     }
   },
 };

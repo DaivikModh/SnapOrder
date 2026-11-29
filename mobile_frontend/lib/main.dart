@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:provider/provider.dart';
 import 'core/localization/app_localizations.dart';
+import 'core/services/notification_service.dart';
 import 'core/theme/app_theme.dart';
 import 'providers/admin_provider.dart';
 import 'providers/auth_provider.dart';
@@ -15,6 +16,9 @@ import 'screens/owner/owner_home_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Initialize notifications service
+  await NotificationService.instance.initialize();
 
   // Catch all unhandled Flutter framework errors (widget build exceptions, etc.)
   FlutterError.onError = (FlutterErrorDetails details) {
@@ -38,14 +42,15 @@ void main() async {
 }
 
 class SnapOrderApp extends StatelessWidget {
-  final AuthProvider authProvider;
-  const SnapOrderApp({super.key, required this.authProvider});
+  final AuthProvider? authProvider;
+  const SnapOrderApp({super.key, this.authProvider});
 
   @override
   Widget build(BuildContext context) {
+    final auth = authProvider ?? AuthProvider();
     return MultiProvider(
       providers: [
-        ChangeNotifierProvider<AuthProvider>.value(value: authProvider),
+        ChangeNotifierProvider<AuthProvider>.value(value: auth),
         ChangeNotifierProvider(create: (_) => CustomerProvider()),
         ChangeNotifierProvider(create: (_) => OwnerProvider()),
         ChangeNotifierProvider(create: (_) => AdminProvider()),

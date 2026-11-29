@@ -13,6 +13,7 @@ class AdminHomeScreen extends StatefulWidget {
 }
 
 class _AdminHomeScreenState extends State<AdminHomeScreen> {
+  int _currentIndex = 0;
   String _filter = 'all'; // 'all', 'pending', 'approved'
 
   @override
@@ -29,6 +30,31 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
     final auth = Provider.of<AuthProvider>(context);
     final admin = Provider.of<AdminProvider>(context);
 
+    final pages = [
+      _buildDirectoryTab(context, l10n, auth, admin),
+      _buildProfileTab(context, l10n, auth),
+    ];
+
+    return Scaffold(
+      body: pages[_currentIndex],
+      bottomNavigationBar: NavigationBar(
+        selectedIndex: _currentIndex,
+        onDestinationSelected: (idx) => setState(() => _currentIndex = idx),
+        destinations: const [
+          NavigationDestination(
+            icon: Icon(Icons.storefront),
+            label: 'Directory',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.person),
+            label: 'Profile',
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildDirectoryTab(BuildContext context, AppLocalizations l10n, AuthProvider auth, AdminProvider admin) {
     final stats = admin.stats ?? {};
     final restStats = stats['restaurants'] ?? {};
     final orderStats = stats['orders'] ?? {};
@@ -46,10 +72,6 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
               PopupMenuItem(value: 'hi', child: Text('हिन्दी')),
               PopupMenuItem(value: 'gu', child: Text('ગુજરાતી')),
             ],
-          ),
-          IconButton(
-            icon: const Icon(Icons.logout, color: Colors.grey),
-            onPressed: () => auth.logout(),
           ),
         ],
       ),
@@ -128,6 +150,140 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
               ...admin.restaurants.map((rest) => _buildRestaurantCard(context, rest, admin)),
           ],
         ),
+      ),
+    );
+  }
+
+  Widget _buildProfileTab(BuildContext context, AppLocalizations l10n, AuthProvider auth) {
+    final user = auth.user ?? {};
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('Admin Profile'),
+        actions: [
+          PopupMenuButton<String>(
+            tooltip: l10n.translate('switch_language'),
+            icon: const Icon(Icons.language, color: AppTheme.primaryOrange),
+            onSelected: (lang) => auth.setLanguage(lang),
+            itemBuilder: (context) => const [
+              PopupMenuItem(value: 'en', child: Text('English')),
+              PopupMenuItem(value: 'hi', child: Text('हिन्दी')),
+              PopupMenuItem(value: 'gu', child: Text('ગુજરાતી')),
+            ],
+          ),
+        ],
+      ),
+      body: ListView(
+        padding: const EdgeInsets.all(16),
+        children: [
+          Card(
+            child: Padding(
+              padding: const EdgeInsets.all(16),
+              child: Row(
+                children: [
+                  CircleAvatar(
+                    radius: 30,
+                    backgroundColor: AppTheme.primaryOrange.withValues(alpha: 0.15),
+                    child: const Icon(Icons.admin_panel_settings, size: 36, color: AppTheme.primaryOrange),
+                  ),
+                  const SizedBox(width: 16),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          user['name'] ?? 'Platform Administrator',
+                          style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          user['phone'] ?? '8320689607',
+                          style: TextStyle(fontSize: 14, color: Colors.grey.shade600),
+                        ),
+                        const SizedBox(height: 6),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                          decoration: BoxDecoration(
+                            color: Colors.blue.shade50,
+                            borderRadius: BorderRadius.circular(4),
+                          ),
+                          child: Text(
+                            'ROLE: PLATFORM ADMIN',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.bold,
+                              color: Colors.blue.shade800,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          const SizedBox(height: 16),
+          Card(
+            child: Column(
+              children: [
+                ListTile(
+                  leading: const Icon(Icons.language, color: AppTheme.primaryOrange),
+                  title: Text(l10n.translate('switch_language')),
+                  subtitle: Text(
+                    auth.locale.languageCode == 'hi'
+                        ? 'हिन्दी'
+                        : auth.locale.languageCode == 'gu'
+                            ? 'ગુજરાતી'
+                            : 'English',
+                  ),
+                  trailing: const Icon(Icons.chevron_right),
+                  onTap: () {
+                    showModalBottomSheet(
+                      context: context,
+                      builder: (ctx) => SafeArea(
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            ListTile(
+                              title: const Text('English'),
+                              trailing: auth.locale.languageCode == 'en' ? const Icon(Icons.check, color: AppTheme.primaryOrange) : null,
+                              onTap: () {
+                                auth.setLanguage('en');
+                                Navigator.pop(ctx);
+                              },
+                            ),
+                            ListTile(
+                              title: const Text('हिन्दी'),
+                              trailing: auth.locale.languageCode == 'hi' ? const Icon(Icons.check, color: AppTheme.primaryOrange) : null,
+                              onTap: () {
+                                auth.setLanguage('hi');
+                                Navigator.pop(ctx);
+                              },
+                            ),
+                            ListTile(
+                              title: const Text('ગુજરાતી'),
+                              trailing: auth.locale.languageCode == 'gu' ? const Icon(Icons.check, color: AppTheme.primaryOrange) : null,
+                              onTap: () {
+                                auth.setLanguage('gu');
+                                Navigator.pop(ctx);
+                              },
+                            ),
+                          ],
+                        ),
+                      ),
+                    );
+                  },
+                ),
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(Icons.logout, color: Colors.red),
+                  title: Text(l10n.translate('logout'), style: const TextStyle(color: Colors.red)),
+                  onTap: () => auth.logout(),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

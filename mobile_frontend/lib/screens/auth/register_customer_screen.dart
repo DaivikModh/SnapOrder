@@ -1,8 +1,10 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/localization/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/auth_provider.dart';
+import '../../widgets/profile_avatar_picker.dart';
 
 class RegisterCustomerScreen extends StatefulWidget {
   const RegisterCustomerScreen({super.key});
@@ -18,6 +20,7 @@ class _RegisterCustomerScreenState extends State<RegisterCustomerScreen> {
   final _addressController = TextEditingController();
   final _landmarkController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
+  Uint8List? _avatarBytes;
 
   @override
   void dispose() {
@@ -34,12 +37,18 @@ class _RegisterCustomerScreenState extends State<RegisterCustomerScreen> {
     final auth = Provider.of<AuthProvider>(context, listen: false);
 
     try {
+      String? avatarUrl;
+      if (_avatarBytes != null) {
+        avatarUrl = await auth.uploadAvatar(_avatarBytes!, 'customer_avatar.png');
+      }
+
       await auth.registerCustomer(
         name: _nameController.text.trim(),
         phone: _phoneController.text.trim(),
         password: _passwordController.text,
         addressLine: _addressController.text.trim(),
         landmark: _landmarkController.text.trim(),
+        avatarUrl: avatarUrl,
       );
       if (!mounted) return;
       Navigator.pop(context);
@@ -84,7 +93,13 @@ class _RegisterCustomerScreenState extends State<RegisterCustomerScreen> {
                   'Enjoy fresh home-style tiffins delivered to your doorstep every day.',
                   style: TextStyle(fontSize: 14, color: Colors.grey.shade600),
                 ),
-                const SizedBox(height: 24),
+                const SizedBox(height: 16),
+                ProfileAvatarPicker(
+                  imageBytes: _avatarBytes,
+                  onImageSelected: (bytes) => setState(() => _avatarBytes = bytes),
+                  onClear: () => setState(() => _avatarBytes = null),
+                ),
+                const SizedBox(height: 16),
                 TextFormField(
                   controller: _nameController,
                   decoration: InputDecoration(

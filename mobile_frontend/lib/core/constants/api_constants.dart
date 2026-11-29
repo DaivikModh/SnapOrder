@@ -30,6 +30,8 @@ class ApiConstants {
   static const String ownerTemplates = '/owner/templates';
   static const String ownerMenus = '/owner/menus';
   static const String ownerOrders = '/owner/orders';
+  static const String ownerCustomers = '/owner/customers';
+  static const String ownerManualOrder = '/owner/orders/manual';
   static const String ownerReports = '/owner/reports/daily';
 
   // Customer endpoints
@@ -39,4 +41,9 @@ class ApiConstants {
   static const String customerAddresses = '/customer/addresses';
   static const String customerTodayMenu = '/customer/menu/today';
   static const String customerOrders = '/customer/orders';
+
+  // Notifications
+  static const String notifications = '/notifications';
+  static const String notificationsReadAll = '/notifications/read-all';
+  static const String notificationsDeviceToken = '/notifications/device-token';
 }

@@ -67,13 +67,51 @@ async function runMigrations() {
 
   const client = await pool.connect();
   try {
+    await client.query(`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        id SERIAL PRIMARY KEY,
+        migration_name VARCHAR(255) NOT NULL UNIQUE,
+        applied_at TIMESTAMPTZ NOT NULL DEFAULT NOW()
+      )
+    `);
+
+    // Check if initial tables exist
+    const hasUsersTable = await client.query(
+      `SELECT 1 FROM information_schema.tables WHERE table_schema = 'public' AND table_name = 'users'`
+    );
+
+    const appliedRows = await client.query(`SELECT migration_name FROM schema_migrations`);
+    const appliedSet = new Set(appliedRows.rows.map((r) => r.migration_name));
+
+    // If migrations table was just created but database already had prior schema, backfill 001-009
+    if (appliedSet.size === 0 && hasUsersTable.rowCount > 0) {
+      for (const file of migrationFiles) {
+        if (file < "010") {
+          await client.query(
+            `INSERT INTO schema_migrations (migration_name) VALUES ($1) ON CONFLICT DO NOTHING`,
+            [file]
+          );
+          appliedSet.add(file);
+        }
+      }
+    }
+
     for (const file of migrationFiles) {
+      if (appliedSet.has(file)) {
+        console.log(`- Migration ${file} already applied.`);
+        continue;
+      }
+
       console.log(`Applying migration: ${file}...`);
       const filePath = path.join(migrationsDir, file);
       const sql = fs.readFileSync(filePath, "utf8");
 
       // Execute file contents (each migration file wraps its statements in BEGIN ... COMMIT)
       await client.query(sql);
+      await client.query(
+        `INSERT INTO schema_migrations (migration_name) VALUES ($1) ON CONFLICT DO NOTHING`,
+        [file]
+      );
       console.log(`✓ Migration ${file} applied successfully.`);
     }
 

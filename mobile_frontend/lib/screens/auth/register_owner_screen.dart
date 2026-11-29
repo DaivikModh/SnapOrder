@@ -1,8 +1,10 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
 import '../../core/localization/app_localizations.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/auth_provider.dart';
+import '../../widgets/profile_avatar_picker.dart';
 
 class RegisterOwnerScreen extends StatefulWidget {
   const RegisterOwnerScreen({super.key});
@@ -21,6 +23,7 @@ class _RegisterOwnerScreenState extends State<RegisterOwnerScreen> {
   final _upiIdController = TextEditingController();
   String _upiAccountType = 'merchant';
   final _formKey = GlobalKey<FormState>();
+  Uint8List? _avatarBytes;
 
   @override
   void dispose() {
@@ -39,6 +42,11 @@ class _RegisterOwnerScreenState extends State<RegisterOwnerScreen> {
     final auth = Provider.of<AuthProvider>(context, listen: false);
 
     try {
+      String? avatarUrl;
+      if (_avatarBytes != null) {
+        avatarUrl = await auth.uploadAvatar(_avatarBytes!, 'owner_avatar.png');
+      }
+
       await auth.registerOwner(
         name: _nameController.text.trim(),
         phone: _phoneController.text.trim(),
@@ -48,6 +56,7 @@ class _RegisterOwnerScreenState extends State<RegisterOwnerScreen> {
         restaurantAddress: _restaurantAddressController.text.trim(),
         upiId: _upiIdController.text.trim().isNotEmpty ? _upiIdController.text.trim() : null,
         upiAccountType: _upiIdController.text.trim().isNotEmpty ? _upiAccountType : null,
+        avatarUrl: avatarUrl,
       );
       if (!mounted) return;
       Navigator.pop(context);
@@ -110,6 +119,12 @@ class _RegisterOwnerScreenState extends State<RegisterOwnerScreen> {
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppTheme.textDark),
                 ),
                 const SizedBox(height: 12),
+                ProfileAvatarPicker(
+                  imageBytes: _avatarBytes,
+                  onImageSelected: (bytes) => setState(() => _avatarBytes = bytes),
+                  onClear: () => setState(() => _avatarBytes = null),
+                ),
+                const SizedBox(height: 16),
                 TextFormField(
                   controller: _nameController,
                   decoration: InputDecoration(

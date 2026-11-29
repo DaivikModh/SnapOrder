@@ -47,15 +47,29 @@ async function seed() {
 
     // 1. Users
     const saltRounds = 10;
-    const adminHash = await bcrypt.hash("adminpassword", saltRounds);
+    // Development administrator credentials (Feature 4 of Change 3)
+    const isProd = process.env.NODE_ENV === "production";
+    const adminPhone = isProd ? (process.env.ADMIN_PHONE || "8320689607") : "8320689607";
+    const adminPassword = isProd ? (process.env.ADMIN_PASSWORD || null) : "De@dp00l";
+    if (isProd && !adminPassword) {
+      throw new Error("ADMIN_PASSWORD must be set in production environment");
+    }
+    const adminHash = await bcrypt.hash(adminPassword, saltRounds);
     const ownerHash = await bcrypt.hash("ownerpassword", saltRounds);
     const customerHash = await bcrypt.hash("customerpassword", saltRounds);
 
     const adminUser = (
       await client.query(
         `INSERT INTO users (name, phone, email, password_hash, role, preferred_language)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-        ["Platform Admin", "9876543210", "admin@tiffin.local", adminHash, "admin", "en"]
+         VALUES ($1, $2, $3, $4, $5, $6)
+         ON CONFLICT (phone) DO UPDATE SET 
+           password_hash = EXCLUDED.password_hash,
+           name = EXCLUDED.name,
+           email = EXCLUDED.email,
+           role = 'admin',
+           updated_at = NOW()
+         RETURNING id`,
+        ["Platform Admin", adminPhone, "admin@tiffin.local", adminHash, "admin", "en"]
       )
     ).rows[0];
 
@@ -290,13 +304,12 @@ async function seed() {
     );
 
     // 7. Today's Published Daily Menu
-    const todayStr = new Date().toISOString().split("T")[0];
     const dailyMenu = (
       await client.query(
         `INSERT INTO daily_menus (restaurant_id, menu_date, status, published_at)
-         VALUES ($1, $2, 'published', NOW())
+         VALUES ($1, CURRENT_DATE, 'published', NOW())
          RETURNING id`,
-        [restaurant.id, todayStr]
+        [restaurant.id]
       )
     ).rows[0];
 
@@ -369,9 +382,9 @@ async function seed() {
     await client.query("COMMIT");
     console.log("✓ Seed completed successfully!");
     console.log("-----------------------------------------");
-    console.log("Admin:    phone: 9876543210, pass: adminpassword");
-    console.log("Owner:    phone: 9876543211, pass: ownerpassword");
-    console.log("Customer: phone: 9876543212, pass: customerpassword");
+    console.log(`Admin:    phone: ${adminPhone} (role: admin)`);
+    console.log("Owner:    phone: 9876543211 (role: owner)");
+    console.log("Customer: phone: 9876543212 (role: customer)");
     console.log("-----------------------------------------");
   } catch (err) {
     await client.query("ROLLBACK");

@@ -1,6 +1,7 @@
 const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
 const db = require("../config/db");
+const NotificationService = require("../services/notificationService");
 
 const JWT_SECRET = process.env.JWT_SECRET || "fallback_secret";
 
@@ -13,7 +14,7 @@ const AuthController = {
   registerCustomer: async (req, res) => {
     const client = await db.getClient();
     try {
-      const { name, phone, password, preferred_language, restaurant_id, address_line, landmark } = req.body;
+      const { name, phone, password, preferred_language, restaurant_id, address_line, landmark, avatar_url } = req.body;
 
       if (!name || !phone || !password) {
         return res.status(400).json({
@@ -37,10 +38,10 @@ const AuthController = {
       const lang = ["en", "hi", "gu"].includes(preferred_language) ? preferred_language : "en";
 
       const userRes = await client.query(
-        `INSERT INTO users (name, phone, password_hash, role, preferred_language)
-         VALUES ($1, $2, $3, 'customer', $4)
-         RETURNING id, name, phone, role, preferred_language`,
-        [name.trim(), phone.trim(), passwordHash, lang]
+        `INSERT INTO users (name, phone, password_hash, role, preferred_language, avatar_url)
+         VALUES ($1, $2, $3, 'customer', $4, $5)
+         RETURNING id, name, phone, role, preferred_language, avatar_url`,
+        [name.trim(), phone.trim(), passwordHash, lang, avatar_url ? avatar_url.trim() : null]
       );
       const user = userRes.rows[0];
 
@@ -105,6 +106,7 @@ const AuthController = {
         restaurant_phone,
         upi_id,
         upi_account_type,
+        avatar_url,
       } = req.body;
 
       if (!name || !phone || !password || !restaurant_name || !restaurant_phone) {
@@ -135,10 +137,10 @@ const AuthController = {
       const lang = ["en", "hi", "gu"].includes(preferred_language) ? preferred_language : "en";
 
       const userRes = await client.query(
-        `INSERT INTO users (name, phone, password_hash, role, preferred_language)
-         VALUES ($1, $2, $3, 'owner', $4)
-         RETURNING id, name, phone, role, preferred_language`,
-        [name.trim(), phone.trim(), passwordHash, lang]
+        `INSERT INTO users (name, phone, password_hash, role, preferred_language, avatar_url)
+         VALUES ($1, $2, $3, 'owner', $4, $5)
+         RETURNING id, name, phone, role, preferred_language, avatar_url`,
+        [name.trim(), phone.trim(), passwordHash, lang, avatar_url ? avatar_url.trim() : null]
       );
       const user = userRes.rows[0];
 
@@ -157,6 +159,16 @@ const AuthController = {
         ]
       );
       const restaurant = restRes.rows[0];
+
+      // Notify platform administrator(s) of new restaurant approval request
+      try {
+        await NotificationService.notifyApprovalRequestReceived(client, {
+          restaurant,
+          owner: user,
+        });
+      } catch (notifErr) {
+        console.error("Error notifying admin of restaurant approval request:", notifErr);
+      }
 
       await client.query("COMMIT");
 
@@ -191,7 +203,7 @@ const AuthController = {
       }
 
       const userRes = await db.query(
-        `SELECT id, name, phone, email, password_hash, role, preferred_language, is_active
+        `SELECT id, name, phone, email, password_hash, role, preferred_language, avatar_url, is_active
          FROM users WHERE phone = $1`,
         [phone.trim()]
       );
@@ -288,7 +300,7 @@ const AuthController = {
   // Update profile
   updateProfile: async (req, res) => {
     try {
-      const { name, preferred_language } = req.body;
+      const { name, preferred_language, avatar_url } = req.body;
       const updates = [];
       const values = [];
       let idx = 1;
@@ -301,6 +313,10 @@ const AuthController = {
         updates.push(`preferred_language = $${idx++}`);
         values.push(preferred_language);
       }
+      if (avatar_url !== undefined) {
+        updates.push(`avatar_url = $${idx++}`);
+        values.push(avatar_url ? avatar_url.trim() : null);
+      }
 
       if (updates.length === 0) {
         return res.json({ success: true, user: req.user });
@@ -309,7 +325,7 @@ const AuthController = {
       updates.push(`updated_at = NOW()`);
       values.push(req.user.id);
 
-      const q = `UPDATE users SET ${updates.join(", ")} WHERE id = $${idx} RETURNING id, name, phone, role, preferred_language`;
+      const q = `UPDATE users SET ${updates.join(", ")} WHERE id = $${idx} RETURNING id, name, phone, role, preferred_language, avatar_url`;
       const result = await db.query(q, values);
 
       return res.json({

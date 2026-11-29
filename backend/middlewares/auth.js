@@ -17,7 +17,7 @@ const authenticate = async (req, res, next) => {
     }
 
     const result = await db.query(
-      `SELECT id, name, phone, email, role, preferred_language, is_active 
+      `SELECT id, name, phone, email, role, preferred_language, avatar_url, is_active 
        FROM users WHERE id = $1`,
       [decoded.userId]
     );

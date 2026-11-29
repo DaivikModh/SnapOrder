@@ -9,6 +9,10 @@ class ApiService {
       'Content-Type': 'application/json',
       'Accept': 'application/json',
     };
+    final lang = await StorageService.getLanguage();
+    if (lang.isNotEmpty) {
+      headers['Accept-Language'] = lang;
+    }
     if (withAuth) {
       final token = await StorageService.getToken();
       if (token != null && token.isNotEmpty) {
@@ -52,6 +56,57 @@ class ApiService {
       headers: headers,
       body: jsonEncode(body),
     );
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> patch(
+    String endpoint,
+    dynamic body, {
+    bool withAuth = true,
+  }) async {
+    final url = Uri.parse('${ApiConstants.baseUrl}$endpoint');
+    final headers = await _getHeaders(withAuth: withAuth);
+    final response = await http.patch(
+      url,
+      headers: headers,
+      body: jsonEncode(body),
+    );
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> delete(
+    String endpoint, {
+    bool withAuth = true,
+  }) async {
+    final url = Uri.parse('${ApiConstants.baseUrl}$endpoint');
+    final headers = await _getHeaders(withAuth: withAuth);
+    final response = await http.delete(url, headers: headers);
+    return _handleResponse(response);
+  }
+
+  static Future<Map<String, dynamic>> uploadFile(
+    String endpoint,
+    String fieldName,
+    List<int> bytes,
+    String filename, {
+    bool withAuth = true,
+  }) async {
+    final url = Uri.parse('${ApiConstants.baseUrl}$endpoint');
+    final request = http.MultipartRequest('POST', url);
+    final headers = await _getHeaders(withAuth: withAuth);
+    headers.remove('Content-Type');
+    request.headers.addAll(headers);
+
+    request.files.add(
+      http.MultipartFile.fromBytes(
+        fieldName,
+        bytes,
+        filename: filename,
+      ),
+    );
+
+    final streamedRes = await request.send();
+    final response = await http.Response.fromStream(streamedRes);
     return _handleResponse(response);
   }
 

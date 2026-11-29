@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../core/constants/api_constants.dart';
 import '../core/services/api_service.dart';
+import '../core/services/location_service.dart';
 
 /// Safely converts a dynamic JSON value to int.
 /// Handles both String ("1") and int (1) forms that PostgreSQL JSON returns.
@@ -15,8 +16,14 @@ class CustomerProvider extends ChangeNotifier {
   Map<String, dynamic>? _linkedRestaurant;
   List<dynamic> _approvedRestaurants = [];
   Map<String, dynamic>? _todayMenu;
+  String? _menuMessage;
+  List<dynamic> _todayMenus = []; // all published menus for today (Feature 4)
   List<dynamic> _addresses = [];
   List<dynamic> _orders = [];
+
+  // Location state (Change 3 Feature 2)
+  LocationPermissionState _locationState = LocationPermissionState.notDetermined;
+  UserLocation? _userLocation;
 
   // Cart state
   final List<Map<String, dynamic>> _cartThalis = [];
@@ -27,8 +34,18 @@ class CustomerProvider extends ChangeNotifier {
   Map<String, dynamic>? get linkedRestaurant => _linkedRestaurant;
   List<dynamic> get approvedRestaurants => _approvedRestaurants;
   Map<String, dynamic>? get todayMenu => _todayMenu;
+  List<dynamic> get todayMenus => _todayMenus;
+  String? get menuMessage => _menuMessage;
   List<dynamic> get addresses => _addresses;
   List<dynamic> get orders => _orders;
+  List<dynamic> get activeOrders =>
+      _orders.where((o) => o['order_status'] == 'pending').toList();
+  Map<String, dynamic>? get latestActiveOrder =>
+      activeOrders.isNotEmpty ? (activeOrders.first as Map<String, dynamic>) : null;
+  bool get hasActiveOrder => activeOrders.isNotEmpty;
+  LocationPermissionState get locationState => _locationState;
+  bool get isLocationEnabled => _locationState == LocationPermissionState.granted;
+  UserLocation? get userLocation => _userLocation;
 
   List<Map<String, dynamic>> get cartThalis => _cartThalis;
   Map<int, int> get cartAddons => _cartAddons;
@@ -72,20 +89,62 @@ class CustomerProvider extends ChangeNotifier {
     _isLoading = true;
     notifyListeners();
     try {
+      await refreshLocationState();
       await Future.wait([
         loadLinkedRestaurant(),
+        loadApprovedRestaurants(),
         loadAddresses(),
         loadOrders(),
       ]);
       if (_linkedRestaurant != null) {
         await loadTodayMenu();
-      } else {
-        await loadApprovedRestaurants();
       }
     } finally {
       _isLoading = false;
       notifyListeners();
     }
+  }
+
+  Future<void> refreshLocationState() async {
+    try {
+      _locationState = await LocationService.instance.checkPermission();
+      if (_locationState == LocationPermissionState.granted) {
+        _userLocation = await LocationService.instance.getCurrentLocation();
+      } else {
+        _userLocation = null;
+      }
+    } catch (_) {
+      _locationState = LocationPermissionState.denied;
+      _userLocation = null;
+    }
+    notifyListeners();
+  }
+
+  Future<LocationPermissionState> requestLocationPermission({bool simulateDenial = false}) async {
+    try {
+      _locationState = await LocationService.instance.requestPermission(simulateDenial: simulateDenial);
+      if (_locationState == LocationPermissionState.granted) {
+        _userLocation = await LocationService.instance.getCurrentLocation();
+        await loadApprovedRestaurants();
+      } else {
+        _userLocation = null;
+      }
+    } catch (_) {
+      _locationState = LocationPermissionState.denied;
+      _userLocation = null;
+    }
+    notifyListeners();
+    return _locationState;
+  }
+
+  Future<void> setLocationPermissionState(LocationPermissionState state) async {
+    await LocationService.instance.setPermissionState(state);
+    await refreshLocationState();
+    await loadApprovedRestaurants();
+  }
+
+  Future<bool> openLocationSettings() async {
+    return await LocationService.instance.openAppSettings();
   }
 
   Future<void> loadLinkedRestaurant() async {
@@ -99,22 +158,37 @@ class CustomerProvider extends ChangeNotifier {
 
   Future<void> loadApprovedRestaurants() async {
     try {
-      final res = await ApiService.get(ApiConstants.customerApprovedRestaurants);
+      String endpoint = ApiConstants.customerApprovedRestaurants;
+      if (_userLocation != null) {
+        endpoint += '?latitude=${_userLocation!.latitude}&longitude=${_userLocation!.longitude}';
+      }
+      final res = await ApiService.get(endpoint);
       if (res['success'] == true) {
         _approvedRestaurants = res['restaurants'] ?? [];
       }
-    } catch (_) {}
+    } catch (_) {
+      // In case of error with coordinates query, fallback to clean endpoint without coordinates
+      try {
+        final resFallback = await ApiService.get(ApiConstants.customerApprovedRestaurants);
+        if (resFallback['success'] == true) {
+          _approvedRestaurants = resFallback['restaurants'] ?? [];
+        }
+      } catch (_) {}
+    }
+    notifyListeners();
   }
 
-  Future<void> linkRestaurant(int restaurantId) async {
+  Future<void> linkRestaurant(dynamic restaurantId) async {
+    final id = _toInt(restaurantId);
     _isLoading = true;
     notifyListeners();
     try {
       final res = await ApiService.post(
         ApiConstants.customerLinkRestaurant,
-        {'restaurant_id': restaurantId},
+        {'restaurant_id': id},
       );
       if (res['success'] == true) {
+        clearCart();
         await loadLinkedRestaurant();
         await loadTodayMenu();
       }
@@ -129,6 +203,8 @@ class CustomerProvider extends ChangeNotifier {
       final res = await ApiService.get(ApiConstants.customerTodayMenu);
       if (res['success'] == true) {
         _todayMenu = res['menu'];
+        _menuMessage = res['message'];
+        _todayMenus = res['menus'] as List<dynamic>? ?? [];
         // Cache addon details
         if (_todayMenu?['addons'] != null) {
           for (var a in _todayMenu!['addons']) {
@@ -136,8 +212,14 @@ class CustomerProvider extends ChangeNotifier {
             _addonDetails[id] = a;
           }
         }
+      } else {
+        _todayMenu = null;
+        _todayMenus = [];
+        _menuMessage = res['message'];
       }
-    } catch (_) {}
+    } catch (e) {
+      _menuMessage = e.toString().replaceAll('Exception: ', '');
+    }
     notifyListeners();
   }
 

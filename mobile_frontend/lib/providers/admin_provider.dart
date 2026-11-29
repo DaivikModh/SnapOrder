@@ -2,6 +2,12 @@ import 'package:flutter/material.dart';
 import '../core/constants/api_constants.dart';
 import '../core/services/api_service.dart';
 
+int _toInt(dynamic v) {
+  if (v == null) return 0;
+  if (v is int) return v;
+  return int.tryParse(v.toString()) ?? 0;
+}
+
 class AdminProvider extends ChangeNotifier {
   bool _isLoading = false;
   List<dynamic> _restaurants = [];
@@ -48,12 +54,13 @@ class AdminProvider extends ChangeNotifier {
     notifyListeners();
   }
 
-  Future<void> approveRestaurant(int id, {bool verifyUpi = true}) async {
+  Future<void> approveRestaurant(dynamic id, {bool verifyUpi = true}) async {
+    final parsedId = _toInt(id);
     _isLoading = true;
     notifyListeners();
     try {
       final res = await ApiService.post(
-        '${ApiConstants.adminRestaurants}/$id/approve',
+        '${ApiConstants.adminRestaurants}/$parsedId/approve',
         {'verify_upi': verifyUpi},
       );
       if (res['success'] == true) {
@@ -66,12 +73,13 @@ class AdminProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> updateRestaurantStatus(int id, String status) async {
+  Future<void> updateRestaurantStatus(dynamic id, String status) async {
+    final parsedId = _toInt(id);
     _isLoading = true;
     notifyListeners();
     try {
       final res = await ApiService.post(
-        '${ApiConstants.adminRestaurants}/$id/status',
+        '${ApiConstants.adminRestaurants}/$parsedId/status',
         {'status': status},
       );
       if (res['success'] == true) {
@@ -84,12 +92,13 @@ class AdminProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> verifyUpi(int id, String status) async {
+  Future<void> verifyUpi(dynamic id, String status) async {
+    final parsedId = _toInt(id);
     _isLoading = true;
     notifyListeners();
     try {
       final res = await ApiService.post(
-        '${ApiConstants.adminRestaurants}/$id/verify-upi',
+        '${ApiConstants.adminRestaurants}/$parsedId/verify-upi',
         {'status': status},
       );
       if (res['success'] == true) {

@@ -24,11 +24,18 @@ const authRoutes = require("./routes/auth");
 const adminRoutes = require("./routes/admin");
 const ownerRoutes = require("./routes/owner");
 const customerRoutes = require("./routes/customer");
+const notificationRoutes = require("./routes/notifications");
+const translationService = require("./services/translationService");
+const db = require("./config/db");
+
+// Ensure translations are backfilled
+translationService.backfillTranslations(db);
 
 app.use("/api/auth", authRoutes);
 app.use("/api/admin", adminRoutes);
 app.use("/api/owner", ownerRoutes);
 app.use("/api/customer", customerRoutes);
+app.use("/api/notifications", notificationRoutes);
 
 // Health check
 app.get("/api/health", (req, res) => {

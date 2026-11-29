@@ -1,11 +1,22 @@
 const db = require("../config/db");
+const translationService = require("../services/translationService");
+const NotificationService = require("../services/notificationService");
+
+const getTodayDateString = (tz = "Asia/Kolkata") => {
+  return new Intl.DateTimeFormat("en-CA", {
+    timeZone: tz,
+    year: "numeric",
+    month: "2-digit",
+    day: "2-digit",
+  }).format(new Date());
+};
 
 const CustomerController = {
   // 1. Restaurant linking
   getLinkedRestaurant: async (req, res) => {
     try {
       const result = await db.query(
-        `SELECT cp.restaurant_id, r.name, r.address, r.contact_phone, r.logo_url, 
+        `SELECT cp.restaurant_id, r.id, r.name, r.address, r.contact_phone, r.logo_url, 
                 r.approval_status, r.upi_id, r.upi_account_type, r.upi_verification_status
          FROM customer_profiles cp
          LEFT JOIN restaurants r ON r.id = cp.restaurant_id
@@ -162,8 +173,8 @@ const CustomerController = {
       }
 
       const restaurantId = cpRes.rows[0].restaurant_id;
-      const todayStr = new Date().toISOString().split("T")[0];
-      const lang = req.user.preferred_language || "en";
+      const targetDate = req.query.date || getTodayDateString();
+      const lang = req.query.lang || req.headers["accept-language"] || req.user.preferred_language || "en";
 
       // Fetch restaurant info
       const restRes = await db.query(
@@ -177,68 +188,94 @@ const CustomerController = {
           success: true,
           restaurant,
           menu: null,
-          message: "This restaurant is temporarily unavailable",
+          message: "This restaurant is temporarily unavailable (pending administrator approval).",
         });
       }
 
-      // Check published menu for today
-      const menuRes = await db.query(
+      // Check all published menus for today (matching targetDate or PostgreSQL local date)
+      const menusRes = await db.query(
         `SELECT * FROM daily_menus 
-         WHERE restaurant_id = $1 AND menu_date = $2 AND status = 'published'`,
-        [restaurantId, todayStr]
+         WHERE restaurant_id = $1 AND (menu_date = $2 OR menu_date = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::DATE) AND status = 'published'
+         ORDER BY id ASC`,
+        [restaurantId, targetDate]
       );
 
-      if (menuRes.rowCount === 0) {
+      if (menusRes.rowCount === 0) {
         return res.json({
           success: true,
           restaurant,
           menu: null,
+          menus: [],
           message: "Today's menu has not been published yet. Please check back shortly!",
         });
       }
 
-      const menu = menuRes.rows[0];
+      const allItems = [];
+      const publishedMenusWithItems = [];
 
-      // Fetch thali items
-      const itemsRes = await db.query(
-        `SELECT * FROM daily_menu_items 
-         WHERE daily_menu_id = $1 AND is_available = TRUE 
-         ORDER BY display_order ASC`,
-        [menu.id]
-      );
-
-      const items = [];
-      for (const item of itemsRes.rows) {
-        const compsRes = await db.query(
-          `SELECT dmc.*, fi.name_en as food_name
-           FROM daily_menu_item_components dmc
-           LEFT JOIN food_items fi ON fi.id = dmc.food_item_id
-           WHERE dmc.daily_menu_item_id = $1 AND dmc.is_muted = FALSE
-           ORDER BY dmc.display_order ASC, dmc.slot_number ASC`,
-          [item.id]
+      for (const menu of menusRes.rows) {
+        // Fetch thali items for this menu
+        const itemsRes = await db.query(
+          `SELECT dmi.*,
+                  ct.translated_name as dmi_translated_name
+           FROM daily_menu_items dmi
+           LEFT JOIN content_translations ct ON ct.content_id = dmi.id AND ct.content_type = 'daily_menu_item' AND ct.language_code = $2
+           WHERE dmi.daily_menu_id = $1 AND dmi.is_available = TRUE 
+           ORDER BY dmi.display_order ASC`,
+          [menu.id, lang]
         );
 
-        // Fetch modification rules
-        const rulesRes = await db.query(
-          `SELECT * FROM daily_menu_modification_rules 
-           WHERE daily_menu_item_id = $1 AND is_allowed = TRUE`,
-          [item.id]
-        );
+        const items = [];
+        for (const item of itemsRes.rows) {
+          const compsRes = await db.query(
+            `SELECT dmc.*, fi.name_en as food_name, fi.photo_url as food_photo_url,
+                    ct_fi.translated_name as fi_translated_name,
+                    ct_dmc.translated_name as dmc_translated_name
+             FROM daily_menu_item_components dmc
+             LEFT JOIN food_items fi ON fi.id = dmc.food_item_id
+             LEFT JOIN content_translations ct_fi ON ct_fi.content_id = fi.id AND ct_fi.content_type = 'food_item' AND ct_fi.language_code = $2
+             LEFT JOIN content_translations ct_dmc ON ct_dmc.content_id = dmc.id AND ct_dmc.content_type = 'daily_menu_item_component' AND ct_dmc.language_code = $2
+             WHERE dmc.daily_menu_item_id = $1 AND dmc.is_muted = FALSE
+             ORDER BY dmc.display_order ASC, dmc.slot_number ASC`,
+            [item.id, lang]
+          );
 
-        const rulesMap = {};
-        rulesRes.rows.forEach((r) => {
-          if (!rulesMap[r.component_id]) rulesMap[r.component_id] = [];
-          rulesMap[r.component_id].push(r);
-        });
+          // Fetch modification rules
+          const rulesRes = await db.query(
+            `SELECT * FROM daily_menu_modification_rules 
+             WHERE daily_menu_item_id = $1 AND is_allowed = TRUE`,
+            [item.id]
+          );
 
-        const components = compsRes.rows.map((c) => ({
-          ...c,
-          modification_rules: rulesMap[c.id] || [],
-        }));
+          const rulesMap = {};
+          rulesRes.rows.forEach((r) => {
+            if (!rulesMap[r.component_id]) rulesMap[r.component_id] = [];
+            rulesMap[r.component_id].push(r);
+          });
 
-        items.push({
-          ...item,
-          components,
+          const components = compsRes.rows.map((c) => {
+            const compTrans = c.dmc_translated_name || c.fi_translated_name || (lang !== "en" ? translationService.translateText(c.component_name_snapshot || c.food_name, lang) : null);
+            return {
+              ...c,
+              display_name: lang !== "en" && compTrans ? compTrans : (c.component_name_snapshot || c.food_name),
+              photo_url: c.food_photo_url || null,
+              modification_rules: rulesMap[c.id] || [],
+            };
+          });
+
+          const itemTrans = item.dmi_translated_name || (lang !== "en" ? translationService.translateText(item.name_en_snapshot, lang) : null);
+          const itemObj = {
+            ...item,
+            display_name: lang !== "en" && itemTrans ? itemTrans : (item.name_en_snapshot || "Daily Thali"),
+            components,
+          };
+          items.push(itemObj);
+          allItems.push(itemObj);
+        }
+
+        publishedMenusWithItems.push({
+          ...menu,
+          items,
         });
       }
 
@@ -254,18 +291,25 @@ const CustomerController = {
         [restaurantId, lang]
       );
 
-      const addons = addonsRes.rows.map((a) => ({
-        ...a,
-        display_name: lang !== "en" && a.translated_name ? a.translated_name : a.name_en,
-        display_description: lang !== "en" && a.translated_description ? a.translated_description : a.description_en,
-      }));
+      const addons = addonsRes.rows.map((a) => {
+        const transName = a.translated_name || (lang !== "en" ? translationService.translateText(a.name_en, lang) : null);
+        const transDesc = a.translated_description || (lang !== "en" ? translationService.translateText(a.description_en, lang) : null);
+        return {
+          ...a,
+          display_name: lang !== "en" && transName ? transName : a.name_en,
+          display_description: lang !== "en" && transDesc ? transDesc : a.description_en,
+          photo_url: a.photo_url || null,
+        };
+      });
 
       return res.json({
         success: true,
         restaurant,
+        menus: publishedMenusWithItems,
         menu: {
-          ...menu,
-          items,
+          id: publishedMenusWithItems[0]?.id,
+          menu_date: publishedMenusWithItems[0]?.menu_date,
+          items: allItems,
           addons,
         },
       });
@@ -331,21 +375,20 @@ const CustomerController = {
 
       await client.query("BEGIN");
 
-      // Verify today's published menu
-      const todayStr = new Date().toISOString().split("T")[0];
-      const menuRes = await client.query(
-        "SELECT id FROM daily_menus WHERE restaurant_id = $1 AND menu_date = $2 AND status = 'published'",
+      // Verify today's published menu exists for the restaurant (at least one)
+      const todayStr = getTodayDateString();
+      const anyMenuRes = await client.query(
+        "SELECT id FROM daily_menus WHERE restaurant_id = $1 AND (menu_date = $2 OR menu_date = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::DATE) AND status = 'published' LIMIT 1",
         [restaurantId, todayStr]
       );
 
-      if (menuRes.rowCount === 0) {
+      if (anyMenuRes.rowCount === 0) {
         await client.query("ROLLBACK");
         return res.status(400).json({
           success: false,
           message: "Today's menu is no longer available for ordering",
         });
       }
-      const menuId = menuRes.rows[0].id;
 
       // Authoritative pricing calculations
       let calculatedSubtotal = 0;
@@ -357,10 +400,14 @@ const CustomerController = {
           const qty = parseInt(itm.quantity, 10);
           if (isNaN(qty) || qty <= 0) continue;
 
-          // Fetch daily menu item
+          // Fetch daily menu item - validate it belongs to a published menu for today for this restaurant
           const dmiRes = await client.query(
-            "SELECT * FROM daily_menu_items WHERE id = $1 AND daily_menu_id = $2 AND is_available = TRUE",
-            [itm.daily_menu_item_id, menuId]
+            `SELECT dmi.* FROM daily_menu_items dmi
+             JOIN daily_menus dm ON dm.id = dmi.daily_menu_id
+             WHERE dmi.id = $1 AND dm.restaurant_id = $2
+             AND (dm.menu_date = $3 OR dm.menu_date = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::DATE)
+             AND dm.status = 'published' AND dmi.is_available = TRUE`,
+            [itm.daily_menu_item_id, restaurantId, todayStr]
           );
 
           if (dmiRes.rowCount === 0) {
@@ -422,7 +469,7 @@ const CustomerController = {
           if (isNaN(qty) || qty <= 0) continue;
 
           const fiRes = await client.query(
-            "SELECT * FROM food_items WHERE id = $1 AND restaurant_id = $2 AND is_available = TRUE AND is_active = TRUE",
+            "SELECT * FROM food_items WHERE id = $1 AND restaurant_id = $2 AND is_available = TRUE AND is_active = TRUE AND is_visible = TRUE",
             [ad.food_item_id, restaurantId]
           );
 
@@ -529,16 +576,16 @@ const CustomerController = {
         paymentRecord = pRes.rows[0];
       }
 
-      // 4. Create notification for restaurant owner
-      await client.query(
-        `INSERT INTO notifications (user_id, order_id, notification_type, title, message)
-         VALUES ($1, $2, 'new_order', 'New Order Received', $3)`,
-        [
-          restaurant.owner_id,
-          order.id,
-          `New order #${order.id} received for ₹${totalAmount.toFixed(2)} (${payment_method.toUpperCase()}).`,
-        ]
-      );
+      // 4. Create notifications for customer and restaurant owner
+      try {
+        await NotificationService.notifyOrderPlaced(client, {
+          order: { ...order, payment_method },
+          restaurant,
+          customer: req.user,
+        });
+      } catch (notifErr) {
+        console.error("Error creating order placed notifications:", notifErr);
+      }
 
       await client.query("COMMIT");
 

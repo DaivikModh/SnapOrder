@@ -208,7 +208,7 @@ class _LoginScreenState extends State<LoginScreen> {
                             ActionChip(
                               avatar: const Icon(Icons.admin_panel_settings, size: 16),
                               label: const Text('Admin', style: TextStyle(fontSize: 12)),
-                              onPressed: () => _fillAccount('9876543210', 'adminpassword'),
+                              onPressed: () => _fillAccount('8320689607', 'De@dp00l'),
                             ),
                           ],
                         ),
