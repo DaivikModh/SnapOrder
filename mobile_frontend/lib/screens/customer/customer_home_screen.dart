@@ -1,7 +1,5 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import 'package:url_launcher/url_launcher.dart';
-import '../../core/constants/api_constants.dart';
 import '../../core/localization/app_localizations.dart';
 import '../../core/services/external_launch_service.dart';
 import '../../core/theme/app_theme.dart';
@@ -9,7 +7,9 @@ import '../../core/services/location_service.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/customer_provider.dart';
 import '../../widgets/active_order_banner.dart';
+import '../../core/widgets/initials_avatar.dart';
 import '../auth/login_screen.dart';
+import '../profile/edit_profile_screen.dart';
 import 'cart_checkout_screen.dart';
 import 'order_history_screen.dart';
 import 'saved_addresses_screen.dart';
@@ -671,15 +671,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
             padding: const EdgeInsets.all(16),
             child: Row(
               children: [
-                CircleAvatar(
+                InitialsAvatar(
+                  name: auth.user?['name'] ?? 'Customer',
+                  imageUrl: auth.user?['avatar_url'],
                   radius: 30,
-                  backgroundColor: AppTheme.primaryOrange.withValues(alpha: 0.15),
-                  backgroundImage: auth.user?['avatar_url'] != null
-                      ? NetworkImage(ApiConstants.formatImageUrl(auth.user!['avatar_url']))
-                      : null,
-                  child: auth.user?['avatar_url'] == null
-                      ? const Icon(Icons.person, size: 36, color: AppTheme.primaryOrange)
-                      : null,
                 ),
                 const SizedBox(width: 16),
                 Expanded(
@@ -708,6 +703,16 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                       ),
                     ],
                   ),
+                ),
+                IconButton(
+                  icon: const Icon(Icons.edit, color: AppTheme.primaryOrange),
+                  tooltip: 'Edit Profile',
+                  onPressed: () {
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute(builder: (_) => const EditProfileScreen()),
+                    );
+                  },
                 ),
               ],
             ),

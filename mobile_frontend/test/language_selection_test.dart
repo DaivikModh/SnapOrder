@@ -41,7 +41,7 @@ void main() {
       );
       await tester.pumpAndSettle();
 
-      expect(find.text('Welcome to SnapOrder'), findsOneWidget);
+      expect(find.text('Welcome to Dream Thali'), findsOneWidget);
       expect(find.text('English'), findsWidgets);
       expect(find.text('हिन्दी'), findsOneWidget);
       expect(find.text('ગુજરાતી'), findsOneWidget);

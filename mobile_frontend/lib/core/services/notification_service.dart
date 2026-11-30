@@ -34,8 +34,8 @@ class NotificationService {
   List<NotificationAlert> get recentAlerts => List.unmodifiable(_recentAlerts);
   bool get isInitialized => _isInitialized;
 
-  static const String channelId = 'snaporder_alerts';
-  static const String channelName = 'SnapOrder Alerts';
+  static const String channelId = 'dreamthali_alerts';
+  static const String channelName = 'Dream Thali Alerts';
   static const String channelDescription =
       'Notifications for order updates, menu alerts, and platform approvals';
 
@@ -139,7 +139,7 @@ class NotificationService {
         for (final item in notifications) {
           final id = int.tryParse('${item['id']}') ??
               DateTime.now().millisecondsSinceEpoch.remainder(100000);
-          final title = item['title'] ?? 'SnapOrder Alert';
+          final title = item['title'] ?? 'Dream Thali Alert';
           final message = item['message'] ?? '';
           final type = item['notification_type'] ?? '';
 

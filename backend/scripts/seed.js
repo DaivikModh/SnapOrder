@@ -285,7 +285,7 @@ async function seed() {
     const dailyMenu = (
       await client.query(
         `INSERT INTO daily_menus (restaurant_id, menu_date, status, published_at)
-         VALUES ($1, CURRENT_DATE, 'published', NOW())
+         VALUES ($1, (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::DATE, 'published', NOW())
          RETURNING id`,
         [restaurant.id]
       )

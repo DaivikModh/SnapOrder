@@ -110,8 +110,8 @@ class ExternalLaunchService {
 
         final cleanPayee = (payeeName != null && payeeName.trim().isNotEmpty)
             ? payeeName.trim()
-            : 'SnapOrder Restaurant';
-        final cleanNote = orderNote?.trim() ?? 'SnapOrder Payment';
+            : 'Dream Thali Restaurant';
+        final cleanNote = orderNote?.trim() ?? 'Dream Thali Payment';
         final formattedAmount = amount.toStringAsFixed(2);
 
         final upiUrlString =

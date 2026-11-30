@@ -49,7 +49,7 @@ function request(method, path, body = null, token = null, customHeaders = {}) {
 
 function uploadRequest(path, fieldName, filename, fileBuffer, mimeType, token = null) {
   return new Promise((resolve, reject) => {
-    const boundary = "----SnapOrderBoundary" + Math.random().toString(36).substring(2);
+    const boundary = "----DreamThaliBoundary" + Math.random().toString(36).substring(2);
     const crlf = "\r\n";
     const header = Buffer.from(
       `--${boundary}${crlf}` +
@@ -86,7 +86,7 @@ function uploadRequest(path, fieldName, filename, fileBuffer, mimeType, token = 
 }
 
 async function runTests() {
-  console.log("Running SnapOrder Backend Integration Tests...");
+  console.log("Running Dream Thali Backend Integration Tests...");
   let passed = 0;
   let failed = 0;
 

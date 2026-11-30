@@ -16,6 +16,8 @@ class OwnerProvider extends ChangeNotifier {
   List<dynamic> _menus = [];
   List<dynamic> _orders = [];
   List<dynamic> _reports = [];
+  List<dynamic> _addonCategories = [];
+  List<dynamic> _staffList = [];
 
   bool get isLoading => _isLoading;
   Map<String, dynamic>? get restaurant => _restaurant;
@@ -26,6 +28,8 @@ class OwnerProvider extends ChangeNotifier {
   List<dynamic> get menus => _menus;
   List<dynamic> get orders => _orders;
   List<dynamic> get reports => _reports;
+  List<dynamic> get addonCategories => _addonCategories;
+  List<dynamic> get staffList => _staffList;
 
   List<dynamic> get pendingOrders =>
       _orders.where((o) => (o['order_status'] ?? '').toString() == 'pending').toList();
@@ -46,6 +50,7 @@ class OwnerProvider extends ChangeNotifier {
         loadMenus(),
         loadTemplates(),
         loadCatalogue(),
+        loadAddonCategories(),
         loadDailyReports(),
       ]);
     } finally {
@@ -384,6 +389,7 @@ class OwnerProvider extends ChangeNotifier {
     required String name,
     required double price,
     int pieces = 1,
+    dynamic addonCategoryId,
     String? description,
   }) async {
     _isLoading = true;
@@ -395,6 +401,7 @@ class OwnerProvider extends ChangeNotifier {
           'name_en': name,
           'price': price,
           'pieces': pieces > 0 ? pieces : 1,
+          if (addonCategoryId != null) 'addon_category_id': _toInt(addonCategoryId),
           if (description != null) 'description_en': description,
         },
       );
@@ -415,6 +422,7 @@ class OwnerProvider extends ChangeNotifier {
     String? name,
     double? price,
     int? pieces,
+    dynamic addonCategoryId,
     String? description,
   }) async {
     final id = _toInt(itemId);
@@ -427,6 +435,7 @@ class OwnerProvider extends ChangeNotifier {
           if (name != null) 'name_en': name,
           if (price != null) 'price': price,
           if (pieces != null) 'pieces': pieces > 0 ? pieces : 1,
+          if (addonCategoryId != null) 'addon_category_id': _toInt(addonCategoryId),
           if (description != null) 'description_en': description,
         },
       );
@@ -587,5 +596,243 @@ class OwnerProvider extends ChangeNotifier {
       await loadOrders();
     }
     return res;
+  }
+
+  // --- Restaurant Profile & Photo ---
+  Future<void> updateRestaurantProfile({
+    String? name,
+    String? address,
+    String? contactPhone,
+    String? upiId,
+  }) async {
+    _isLoading = true;
+    notifyListeners();
+    try {
+      final res = await ApiService.put(ApiConstants.ownerRestaurant, {
+        if (name != null) 'name': name,
+        if (address != null) 'address': address,
+        if (contactPhone != null) 'contact_phone': contactPhone,
+        if (upiId != null) 'upi_id': upiId,
+      });
+      if (res['success'] == true) {
+        _restaurant = res['restaurant'];
+      } else {
+        throw Exception(res['message'] ?? 'Failed to update restaurant profile');
+      }
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<String?> uploadRestaurantPhoto(List<int> bytes, String filename) async {
+    final res = await ApiService.uploadFile(ApiConstants.ownerRestaurantPhoto, 'photo', bytes, filename);
+    if (res['success'] == true) {
+      await loadRestaurantProfile();
+      return res['photo_url'];
+    }
+    throw Exception(res['message'] ?? 'Failed to upload photo');
+  }
+
+  Future<void> deleteRestaurantPhoto() async {
+    final res = await ApiService.delete(ApiConstants.ownerRestaurantPhoto);
+    if (res['success'] == true) {
+      await loadRestaurantProfile();
+    } else {
+      throw Exception(res['message'] ?? 'Failed to delete photo');
+    }
+  }
+
+  // --- Add-on Categories ---
+  Future<void> loadAddonCategories() async {
+    try {
+      final res = await ApiService.get(ApiConstants.ownerAddonCategories);
+      if (res['success'] == true) {
+        _addonCategories = res['categories'] ?? [];
+        notifyListeners();
+      }
+    } catch (e) {
+      debugPrint('Error loading addon categories: $e');
+    }
+  }
+
+  Future<void> createAddonCategory(String name, [int sortOrder = 0]) async {
+    final res = await ApiService.post(ApiConstants.ownerAddonCategories, {
+      'name': name.trim(),
+      'sort_order': sortOrder,
+    });
+    if (res['success'] == true) {
+      await loadAddonCategories();
+    } else {
+      throw Exception(res['message'] ?? 'Failed to create category');
+    }
+  }
+
+  Future<void> updateAddonCategory(dynamic id, {String? name, int? sortOrder}) async {
+    final res = await ApiService.put('${ApiConstants.ownerAddonCategories}/${_toInt(id)}', {
+      if (name != null) 'name': name.trim(),
+      if (sortOrder != null) 'sort_order': sortOrder,
+    });
+    if (res['success'] == true) {
+      await loadAddonCategories();
+    } else {
+      throw Exception(res['message'] ?? 'Failed to update category');
+    }
+  }
+
+  Future<void> deleteAddonCategory(dynamic id, [dynamic moveTo]) async {
+    String endpoint = '${ApiConstants.ownerAddonCategories}/${_toInt(id)}';
+    if (moveTo != null) {
+      endpoint += '?move_to=${_toInt(moveTo)}';
+    }
+    final res = await ApiService.delete(endpoint);
+    if (res['success'] == true) {
+      await loadAddonCategories();
+      await loadCatalogue();
+    } else {
+      throw Exception(res['message'] ?? 'Failed to delete category');
+    }
+  }
+
+  Future<void> toggleAddonCategoryVisibility(dynamic id, bool isVisible) async {
+    final res = await ApiService.patch(
+      '${ApiConstants.ownerAddonCategories}/${_toInt(id)}/visibility',
+      {'is_visible': isVisible},
+    );
+    if (res['success'] == true) {
+      await loadAddonCategories();
+      await loadCatalogue();
+    } else {
+      throw Exception(res['message'] ?? 'Failed to toggle category visibility');
+    }
+  }
+
+  // --- Delivered & Pending ---
+  Future<void> deliverPendingOrder(dynamic orderId) async {
+    final id = _toInt(orderId);
+    _isLoading = true;
+    notifyListeners();
+    try {
+      final res = await ApiService.post('${ApiConstants.ownerOrders}/$id/deliver-pending', {});
+      if (res['success'] == true) {
+        await loadOrders();
+        await loadCustomers();
+        await loadDailyReports();
+      } else {
+        throw Exception(res['message'] ?? 'Failed to mark order as delivered & pending');
+      }
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  // --- Manage Customers Details & Collection ---
+  Future<Map<String, dynamic>> getCustomerDetails(dynamic customerId) async {
+    final id = _toInt(customerId);
+    final res = await ApiService.get('${ApiConstants.ownerCustomers}/$id/details');
+    if (res['success'] == true) {
+      return res;
+    }
+    throw Exception(res['message'] ?? 'Failed to load customer details');
+  }
+
+  Future<Map<String, dynamic>> collectCustomerPayment(
+    dynamic customerId, {
+    required double amount,
+    String? note,
+    String paymentMethod = 'cash',
+  }) async {
+    final id = _toInt(customerId);
+    _isLoading = true;
+    notifyListeners();
+    try {
+      final res = await ApiService.post('${ApiConstants.ownerCustomers}/$id/collect-payment', {
+        'amount': amount,
+        if (note != null) 'note': note,
+        'payment_method': paymentMethod,
+      });
+      if (res['success'] == true) {
+        await loadCustomers();
+      } else {
+        throw Exception(res['message'] ?? 'Failed to collect payment');
+      }
+      return res;
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  // --- Staff Management ---
+  Future<void> loadStaff() async {
+    try {
+      final res = await ApiService.get(ApiConstants.ownerStaff);
+      if (res['success'] == true) {
+        _staffList = res['staff'] ?? [];
+        notifyListeners();
+      }
+    } catch (e) {
+      debugPrint('Error loading staff: $e');
+    }
+  }
+
+  Future<void> createStaff({
+    required String name,
+    required String phone,
+    required String password,
+    required String role,
+  }) async {
+    _isLoading = true;
+    notifyListeners();
+    try {
+      final res = await ApiService.post(ApiConstants.ownerStaff, {
+        'name': name.trim(),
+        'phone': phone.trim(),
+        'password': password,
+        'role': role,
+      });
+      if (res['success'] == true) {
+        await loadStaff();
+      } else {
+        throw Exception(res['message'] ?? 'Failed to create staff');
+      }
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> updateStaff(dynamic id, {String? name, String? role}) async {
+    final staffId = _toInt(id);
+    final res = await ApiService.put('${ApiConstants.ownerStaff}/$staffId', {
+      if (name != null) 'name': name.trim(),
+      if (role != null) 'role': role,
+    });
+    if (res['success'] == true) {
+      await loadStaff();
+    } else {
+      throw Exception(res['message'] ?? 'Failed to update staff');
+    }
+  }
+
+  Future<void> deactivateStaff(dynamic id) async {
+    final staffId = _toInt(id);
+    final res = await ApiService.patch('${ApiConstants.ownerStaff}/$staffId/deactivate', {});
+    if (res['success'] == true) {
+      await loadStaff();
+    } else {
+      throw Exception(res['message'] ?? 'Failed to deactivate staff');
+    }
+  }
+
+  Future<void> activateStaff(dynamic id) async {
+    final staffId = _toInt(id);
+    final res = await ApiService.patch('${ApiConstants.ownerStaff}/$staffId/activate', {});
+    if (res['success'] == true) {
+      await loadStaff();
+    } else {
+      throw Exception(res['message'] ?? 'Failed to activate staff');
+    }
   }
 }

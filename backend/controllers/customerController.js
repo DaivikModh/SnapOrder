@@ -322,7 +322,7 @@ const CustomerController = {
       // Check all published menus for today (matching targetDate or PostgreSQL local date)
       const menusRes = await db.query(
         `SELECT * FROM daily_menus 
-         WHERE restaurant_id = $1 AND (menu_date = $2 OR menu_date = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::DATE) AND status = 'published'
+         WHERE restaurant_id = $1 AND (menu_date = $2 OR menu_date = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::DATE OR menu_date = CURRENT_DATE) AND status = 'published'
          ORDER BY id ASC`,
         [restaurantId, targetDate]
       );
@@ -406,14 +406,16 @@ const CustomerController = {
         });
       }
 
-      // Fetch available catalogue add-ons for the restaurant
+      // Fetch available catalogue add-ons for the restaurant (only visible items in visible categories)
       const addonsRes = await db.query(
-        `SELECT fi.*, fc.name_en as category_name,
+        `SELECT fi.*, fc.name_en as category_name, ac.name as addon_category_name,
                 ct.translated_name, ct.translated_description
          FROM food_items fi
          LEFT JOIN food_categories fc ON fc.id = fi.category_id
+         LEFT JOIN addon_categories ac ON ac.id = fi.addon_category_id
          LEFT JOIN content_translations ct ON ct.content_id = fi.id AND ct.content_type = 'food_item' AND ct.language_code = $2
          WHERE fi.restaurant_id = $1 AND fi.is_active = TRUE AND fi.is_visible = TRUE AND fi.is_available = TRUE
+           AND (fi.addon_category_id IS NULL OR ac.is_visible = TRUE)
          ORDER BY fi.id ASC`,
         [restaurantId, lang]
       );
@@ -457,6 +459,9 @@ const CustomerController = {
         delivery_instructions,
         payment_method, // 'cash' or 'upi'
         transaction_ref, // optional UPI transaction reference / UTR
+        order_lat,       // optional: order-time GPS latitude
+        order_lng,       // optional: order-time GPS longitude
+        location_source, // optional: 'device_gps' or 'saved_address'
       } = req.body;
 
       if (!payment_method || !["cash", "upi"].includes(payment_method)) {
@@ -506,7 +511,7 @@ const CustomerController = {
       // Verify today's published menu exists for the restaurant (at least one)
       const todayStr = getTodayDateString();
       const anyMenuRes = await client.query(
-        "SELECT id FROM daily_menus WHERE restaurant_id = $1 AND (menu_date = $2 OR menu_date = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::DATE) AND status = 'published' LIMIT 1",
+        "SELECT id FROM daily_menus WHERE restaurant_id = $1 AND (menu_date = $2 OR menu_date = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::DATE OR menu_date = CURRENT_DATE) AND status = 'published' LIMIT 1",
         [restaurantId, todayStr]
       );
 
@@ -533,7 +538,7 @@ const CustomerController = {
             `SELECT dmi.* FROM daily_menu_items dmi
              JOIN daily_menus dm ON dm.id = dmi.daily_menu_id
              WHERE dmi.id = $1 AND dm.restaurant_id = $2
-             AND (dm.menu_date = $3 OR dm.menu_date = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::DATE)
+             AND (dm.menu_date = $3 OR dm.menu_date = (CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Kolkata')::DATE OR dm.menu_date = CURRENT_DATE)
              AND dm.status = 'published' AND dmi.is_available = TRUE`,
             [itm.daily_menu_item_id, restaurantId, todayStr]
           );
@@ -638,11 +643,14 @@ const CustomerController = {
       const discountAmount = 0.00;
       const totalAmount = calculatedSubtotal + deliveryCharge - discountAmount;
 
-      // 1. Create order
+      // 1. Create order — validate and store GPS if provided
+      const validLat = (typeof order_lat === 'number' && order_lat >= -90 && order_lat <= 90) ? order_lat : null;
+      const validLng = (typeof order_lng === 'number' && order_lng >= -180 && order_lng <= 180) ? order_lng : null;
+      const hasGps = validLat !== null && validLng !== null;
       const orderRes = await client.query(
         `INSERT INTO orders 
-          (customer_id, restaurant_id, order_status, delivery_address_snapshot, delivery_instructions, subtotal, discount_amount, delivery_charge, total_amount)
-         VALUES ($1, $2, 'pending', $3, $4, $5, $6, $7, $8)
+          (customer_id, restaurant_id, order_status, delivery_address_snapshot, delivery_instructions, subtotal, discount_amount, delivery_charge, total_amount, customer_lat, customer_lng, location_source)
+         VALUES ($1, $2, 'pending', $3, $4, $5, $6, $7, $8, $9, $10, $11)
          RETURNING *`,
         [
           req.user.id,
@@ -653,6 +661,9 @@ const CustomerController = {
           discountAmount,
           deliveryCharge,
           totalAmount,
+          hasGps ? validLat : null,
+          hasGps ? validLng : null,
+          hasGps ? (location_source || 'device_gps') : (delivery_address?.latitude ? 'saved_address' : null),
         ]
       );
       const order = orderRes.rows[0];
@@ -699,7 +710,7 @@ const CustomerController = {
       } else {
         const pRes = await client.query(
           `INSERT INTO payments 
-            (order_id, payment_method, payment_status, verification_status, amount, provider_name, transaction_reference)
+            (order_id, payment_method, payment_status, verification_status, amount, provider_name, provider_transaction_id)
            VALUES ($1, 'upi', 'pending', 'pending', $2, 'Direct UPI', $3) RETURNING *`,
           [order.id, totalAmount, transaction_ref ? transaction_ref.trim() : null]
         );
@@ -723,7 +734,7 @@ const CustomerController = {
       let upiUri = null;
       if (payment_method === "upi" && restaurant.upi_id) {
         const encName = encodeURIComponent(restaurant.name);
-        const encNote = encodeURIComponent(`Order #${order.id} SnapOrder`);
+        const encNote = encodeURIComponent(`Order #${order.id} Dream Thali`);
         upiUri = `upi://pay?pa=${restaurant.upi_id}&pn=${encName}&am=${totalAmount.toFixed(2)}&cu=INR&tn=${encNote}`;
       }
 

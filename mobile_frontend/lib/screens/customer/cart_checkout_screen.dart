@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../core/localization/app_localizations.dart';
 import '../../core/services/external_launch_service.dart';
+import '../../core/services/location_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/customer_provider.dart';
 import '../../widgets/address_form_dialog.dart';
@@ -20,6 +21,31 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
   int? _selectedAddressId;
   final _instructionsController = TextEditingController();
   bool _isPlacingOrder = false;
+
+  Future<Map<String, dynamic>> _captureLocation(Map<String, dynamic> chosenAddress) async {
+    try {
+      final loc = await LocationService.instance.getCurrentLocation();
+      if (loc != null) {
+        return {
+          'lat': loc.latitude,
+          'lng': loc.longitude,
+          'source': 'device_gps',
+        };
+      }
+    } catch (_) {}
+
+    // Fallback to coordinates saved with address
+    final addrLat = double.tryParse('${chosenAddress['latitude']}');
+    final addrLng = double.tryParse('${chosenAddress['longitude']}');
+    if (addrLat != null && addrLng != null) {
+      return {
+        'lat': addrLat,
+        'lng': addrLng,
+        'source': 'saved_address',
+      };
+    }
+    return {'lat': null, 'lng': null, 'source': null};
+  }
 
   @override
   void initState() {
@@ -213,7 +239,7 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                               upiId: upiId,
                               payeeName: restaurantName,
                               amount: totalAmount,
-                              orderNote: 'SnapOrder Tiffin Order',
+                              orderNote: 'Dream Thali Order',
                             );
                             setModalState(() => isPaymentFailedView = false);
                           },
@@ -322,6 +348,7 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                             final cust = Provider.of<CustomerProvider>(context, listen: false);
                             LoadingDialog.show(context, message: 'Placing your order...');
                             try {
+                              final locData = await _captureLocation(chosenAddress);
                               final res = await cust.placeOrder(
                                 deliveryAddress: {
                                   'recipient_name': chosenAddress['recipient_name'],
@@ -336,6 +363,9 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                                 transactionRef: utrController.text.trim().isNotEmpty
                                     ? utrController.text.trim()
                                     : null,
+                                orderLat: locData['lat'],
+                                orderLng: locData['lng'],
+                                locationSource: locData['source'],
                               );
                               if (context.mounted) {
                                 LoadingDialog.hide(context);
@@ -370,7 +400,7 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
                                     upiId: upiId,
                                     payeeName: restaurantName,
                                     amount: totalAmount,
-                                    orderNote: 'SnapOrder Tiffin Order',
+                                    orderNote: 'Dream Thali Order',
                                   );
                                 },
                                 child: const Text('Re-open UPI App'),
@@ -432,7 +462,7 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
         return;
       }
 
-      final restName = cust.linkedRestaurant?['name']?.toString().trim() ?? 'SnapOrder Restaurant';
+      final restName = cust.linkedRestaurant?['name']?.toString().trim() ?? 'Dream Thali Restaurant';
       final totalAmount = cust.cartSubtotal;
 
       // 1. Launch UPI app intent
@@ -440,7 +470,7 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
         upiId: upiId,
         payeeName: restName,
         amount: totalAmount,
-        orderNote: 'SnapOrder Tiffin Order',
+        orderNote: 'Dream Thali Order',
       );
 
       if (!mounted) return;
@@ -460,6 +490,7 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
     LoadingDialog.show(context, message: 'Placing order...');
 
     try {
+      final locData = await _captureLocation(chosenAddress);
       final res = await cust.placeOrder(
         deliveryAddress: {
           'recipient_name': chosenAddress['recipient_name'],
@@ -471,6 +502,9 @@ class _CartCheckoutScreenState extends State<CartCheckoutScreen> {
         },
         paymentMethod: 'cash',
         deliveryInstructions: _instructionsController.text.trim(),
+        orderLat: locData['lat'],
+        orderLng: locData['lng'],
+        locationSource: locData['source'],
       );
 
       if (!mounted) return;

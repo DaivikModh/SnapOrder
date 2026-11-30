@@ -2,26 +2,47 @@ const express = require("express");
 const router = express.Router();
 const OwnerController = require("../controllers/ownerController");
 const authenticate = require("../middlewares/auth");
-const { requireOwner } = require("../middlewares/roles");
-const { dishUpload } = require("../middlewares/upload");
+const {
+  requireOwnerOrStaff,
+  requireOwnerOnly,
+  requireManagerOrAbove,
+  requireRiderOrAbove,
+} = require("../middlewares/roles");
+const { dishUpload, avatarUpload } = require("../middlewares/upload");
 
-router.use(authenticate, requireOwner);
+router.use(authenticate, requireOwnerOrStaff);
 
 // Profile
 router.get("/restaurant", OwnerController.getRestaurant);
-router.put("/restaurant", OwnerController.updateRestaurant);
+router.put("/restaurant", requireOwnerOnly, OwnerController.updateRestaurant);
+
+// Restaurant photo
+router.post("/restaurant/photo", requireOwnerOnly, (req, res) => {
+  avatarUpload.single("photo")(req, res, (err) => {
+    if (err) return res.status(400).json({ success: false, message: err.message });
+    OwnerController.uploadRestaurantPhoto(req, res);
+  });
+});
+router.delete("/restaurant/photo", requireOwnerOnly, OwnerController.deleteRestaurantPhoto);
+
+// Addon Categories (Manager or Owner)
+router.get("/addon-categories", requireManagerOrAbove, OwnerController.getAddonCategories);
+router.post("/addon-categories", requireManagerOrAbove, OwnerController.createAddonCategory);
+router.put("/addon-categories/:id", requireManagerOrAbove, OwnerController.updateAddonCategory);
+router.delete("/addon-categories/:id", requireManagerOrAbove, OwnerController.deleteAddonCategory);
+router.patch("/addon-categories/:id/visibility", requireManagerOrAbove, OwnerController.toggleAddonCategoryVisibility);
 
 // Categories
-router.get("/categories", OwnerController.getCategories);
-router.post("/categories", OwnerController.createCategory);
+router.get("/categories", requireManagerOrAbove, OwnerController.getCategories);
+router.post("/categories", requireManagerOrAbove, OwnerController.createCategory);
 
-// Catalogue items / Add-ons
-router.get("/catalogue", OwnerController.getCatalogue);
-router.post("/catalogue", OwnerController.createFoodItem);
-router.put("/catalogue/:id", OwnerController.updateFoodItem);
-router.delete("/catalogue/:id", OwnerController.deleteFoodItem);
-router.patch("/catalogue/:id/visibility", OwnerController.toggleFoodItemVisibility);
-router.post("/catalogue/:id/photo", (req, res) => {
+// Catalogue items / Add-ons (Manager or Owner)
+router.get("/catalogue", requireManagerOrAbove, OwnerController.getCatalogue);
+router.post("/catalogue", requireManagerOrAbove, OwnerController.createFoodItem);
+router.put("/catalogue/:id", requireManagerOrAbove, OwnerController.updateFoodItem);
+router.delete("/catalogue/:id", requireManagerOrAbove, OwnerController.deleteFoodItem);
+router.patch("/catalogue/:id/visibility", requireManagerOrAbove, OwnerController.toggleFoodItemVisibility);
+router.post("/catalogue/:id/photo", requireManagerOrAbove, (req, res) => {
   dishUpload.single("photo")(req, res, (err) => {
     if (err) {
       return res.status(400).json({ success: false, message: err.message });
@@ -29,41 +50,52 @@ router.post("/catalogue/:id/photo", (req, res) => {
     OwnerController.uploadDishPhoto(req, res);
   });
 });
-router.delete("/catalogue/:id/photo", OwnerController.deleteDishPhoto);
+router.delete("/catalogue/:id/photo", requireManagerOrAbove, OwnerController.deleteDishPhoto);
 
-// Thali Templates
-router.get("/templates", OwnerController.getTemplates);
-router.get("/templates/:id", OwnerController.getTemplateById);
-router.post("/templates", OwnerController.createTemplate);
-router.put("/templates/:id", OwnerController.updateTemplate);
+// Thali Templates (Manager or Owner)
+router.get("/templates", requireManagerOrAbove, OwnerController.getTemplates);
+router.get("/templates/:id", requireManagerOrAbove, OwnerController.getTemplateById);
+router.post("/templates", requireManagerOrAbove, OwnerController.createTemplate);
+router.put("/templates/:id", requireManagerOrAbove, OwnerController.updateTemplate);
 
-// Daily Menus
-router.get("/menus", OwnerController.getDailyMenus);
-router.get("/menus/history", OwnerController.getMenuHistory);
-router.get("/menus/date/:date", OwnerController.getDailyMenuByDate);
-router.get("/menus/:id", OwnerController.getDailyMenuById);
-router.post("/menus/draft", OwnerController.createDailyMenuDraft);
-router.put("/menus/:id", OwnerController.updateDailyMenu);
-router.post("/menus/:id/publish", OwnerController.publishDailyMenu);
-router.post("/menus/:id/unpublish", OwnerController.unpublishDailyMenu);
-router.delete("/menus/:id", OwnerController.deleteDailyMenuDraft);
+// Daily Menus (Manager or Owner)
+router.get("/menus", requireManagerOrAbove, OwnerController.getDailyMenus);
+router.get("/menus/history", requireManagerOrAbove, OwnerController.getMenuHistory);
+router.get("/menus/date/:date", requireManagerOrAbove, OwnerController.getDailyMenuByDate);
+router.get("/menus/:id", requireManagerOrAbove, OwnerController.getDailyMenuById);
+router.post("/menus/draft", requireManagerOrAbove, OwnerController.createDailyMenuDraft);
+router.put("/menus/:id", requireManagerOrAbove, OwnerController.updateDailyMenu);
+router.post("/menus/:id/publish", requireManagerOrAbove, OwnerController.publishDailyMenu);
+router.post("/menus/:id/unpublish", requireManagerOrAbove, OwnerController.unpublishDailyMenu);
+router.delete("/menus/:id", requireManagerOrAbove, OwnerController.deleteDailyMenuDraft);
 
-// Customers
-router.get("/customers", OwnerController.getCustomers);
+// Customers & Manage Customers (Manager or Owner)
+router.get("/customers", requireManagerOrAbove, OwnerController.getCustomers);
+router.get("/customers/:customerId/details", requireManagerOrAbove, OwnerController.getCustomerDetails);
+router.post("/customers/:customerId/collect-payment", requireManagerOrAbove, OwnerController.collectCustomerPayment);
 
-// Orders & Delivery Actions
-router.get("/orders", OwnerController.getOrders);
-router.post("/orders/manual", OwnerController.createManualOrder);
-router.post("/orders/:id/deliver-cod", OwnerController.deliverCodOrder);
-router.post("/orders/:id/deliver", OwnerController.deliverOnlineOrder);
-router.post("/orders/:id/verify-upi", OwnerController.verifyUpiPayment);
-router.post("/upi-notification-event", OwnerController.processUpiNotificationEvent);
-router.post("/orders/:id/cancel", OwnerController.cancelOrder);
-router.post("/orders/:id/revive", OwnerController.reviveOrder);
+// Orders & Delivery Actions (Rider, Manager, Owner)
+router.get("/orders", requireRiderOrAbove, OwnerController.getOrders);
+router.post("/orders/manual", requireManagerOrAbove, OwnerController.createManualOrder);
+router.post("/orders/:id/deliver-cod", requireRiderOrAbove, OwnerController.deliverCodOrder);
+router.post("/orders/:id/deliver-pending", requireRiderOrAbove, OwnerController.deliverPendingOrder);
+router.post("/orders/:id/deliver", requireRiderOrAbove, OwnerController.deliverOnlineOrder);
+router.post("/orders/:id/verify-upi", requireRiderOrAbove, OwnerController.verifyUpiPayment);
+router.post("/upi-notification-event", requireOwnerOnly, OwnerController.processUpiNotificationEvent);
+router.post("/orders/:id/cancel", requireManagerOrAbove, OwnerController.cancelOrder);
+router.post("/orders/:id/revive", requireManagerOrAbove, OwnerController.reviveOrder);
 
-// Daily Reports
-router.get("/reports", OwnerController.getDailyReports);
-router.get("/reports/daily", OwnerController.getDailyReports);
-router.get("/reports/orders", OwnerController.getOrders);
+// Staff Management (Owner only)
+router.get("/staff", requireOwnerOnly, OwnerController.getStaff);
+router.post("/staff", requireOwnerOnly, OwnerController.createStaff);
+router.put("/staff/:id", requireOwnerOnly, OwnerController.updateStaff);
+router.patch("/staff/:id/deactivate", requireOwnerOnly, OwnerController.deactivateStaff);
+router.patch("/staff/:id/activate", requireOwnerOnly, OwnerController.activateStaff);
+
+// Daily Reports (Manager or Owner)
+router.get("/reports", requireManagerOrAbove, OwnerController.getDailyReports);
+router.get("/reports/daily", requireManagerOrAbove, OwnerController.getDailyReports);
+router.get("/reports/orders", requireManagerOrAbove, OwnerController.getOrders);
 
 module.exports = router;
+

@@ -343,6 +343,9 @@ class CustomerProvider extends ChangeNotifier {
     required String paymentMethod,
     String? deliveryInstructions,
     String? transactionRef,
+    double? orderLat,
+    double? orderLng,
+    String? locationSource,
   }) async {
     _isLoading = true;
     notifyListeners();
@@ -373,6 +376,9 @@ class CustomerProvider extends ChangeNotifier {
           'delivery_instructions': deliveryInstructions,
           if (transactionRef != null && transactionRef.trim().isNotEmpty)
             'transaction_ref': transactionRef.trim(),
+          if (orderLat != null) 'order_lat': orderLat,
+          if (orderLng != null) 'order_lng': orderLng,
+          if (locationSource != null) 'location_source': locationSource,
         },
       );
 

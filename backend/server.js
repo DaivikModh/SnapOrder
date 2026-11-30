@@ -43,7 +43,7 @@ app.get("/api/health", (req, res) => {
   res.json({
     status: "healthy",
     timestamp: new Date().toISOString(),
-    service: "Tiffin Service Platform (SnapOrder API)",
+    service: "Dream Thali API",
   });
 });
 
@@ -59,7 +59,7 @@ app.use((err, req, res, next) => {
 
 app.listen(PORT, () => {
   console.log(`===============================================`);
-  console.log(` SnapOrder Backend API is live on port ${PORT}`);
+  console.log(` Dream Thali Backend API is live on port ${PORT}`);
   console.log(` Health check: http://localhost:${PORT}/api/health`);
   console.log(`===============================================`);
 });

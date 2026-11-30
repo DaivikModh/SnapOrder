@@ -1,16 +1,19 @@
 import 'package:flutter/material.dart';
 import 'package:provider/provider.dart';
-import '../../core/constants/api_constants.dart';
 import '../../core/localization/app_localizations.dart';
 import '../../core/services/upi_notification_parser_service.dart';
 import '../../core/theme/app_theme.dart';
+import '../../core/widgets/initials_avatar.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/owner_provider.dart';
 import '../auth/login_screen.dart';
+import '../profile/edit_profile_screen.dart';
 import 'addons_management_screen.dart';
 import 'daily_menu_screen.dart';
+import 'manage_customers_screen.dart';
 import 'orders_screen.dart';
 import 'reports_screen.dart';
+import 'staff_management_screen.dart';
 import 'thali_templates_screen.dart';
 
 class OwnerHomeScreen extends StatefulWidget {
@@ -42,6 +45,7 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
     final pages = [
       const OwnerOrdersScreen(),
       const DailyMenuScreen(),
+      const ManageCustomersScreen(),
       const OwnerReportsScreen(),
       _buildProfileTab(context, l10n, auth, owner),
     ];
@@ -59,6 +63,10 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
           NavigationDestination(
             icon: Icon(Icons.menu_book),
             label: 'Menu',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.people),
+            label: 'Customers',
           ),
           NavigationDestination(
             icon: Icon(Icons.bar_chart),
@@ -105,15 +113,10 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
                 children: [
                   Row(
                     children: [
-                      CircleAvatar(
+                      InitialsAvatar(
+                        name: rest['name'] ?? 'Kitchen',
+                        imageUrl: rest['photo_url'] ?? auth.user?['avatar_url'],
                         radius: 28,
-                        backgroundColor: AppTheme.primaryOrange.withValues(alpha: 0.15),
-                        backgroundImage: auth.user?['avatar_url'] != null
-                            ? NetworkImage(ApiConstants.formatImageUrl(auth.user!['avatar_url']))
-                            : null,
-                        child: auth.user?['avatar_url'] == null
-                            ? const Icon(Icons.storefront, size: 32, color: AppTheme.primaryOrange)
-                            : null,
                       ),
                       const SizedBox(width: 14),
                       Expanded(
@@ -130,6 +133,16 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
                             ),
                           ],
                         ),
+                      ),
+                      IconButton(
+                        icon: const Icon(Icons.edit, color: AppTheme.primaryOrange),
+                        tooltip: 'Edit Profile & UPI',
+                        onPressed: () {
+                          Navigator.push(
+                            context,
+                            MaterialPageRoute(builder: (_) => const EditProfileScreen()),
+                          );
+                        },
                       ),
                     ],
                   ),
@@ -236,7 +249,7 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
                               builder: (ctx) => AlertDialog(
                                 title: const Text('Notification Access Needed'),
                                 content: const Text(
-                                  'To automatically detect incoming UPI payments from Google Pay, PhonePe, Paytm, or bank SMS, please allow SnapOrder in Android Notification Access settings.',
+                                  'To automatically detect incoming UPI payments from Google Pay, PhonePe, Paytm, or bank SMS, please allow Dream Thali in Android Notification Access settings.',
                                 ),
                                 actions: [
                                   TextButton(
@@ -306,6 +319,32 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
               Navigator.push(
                 context,
                 MaterialPageRoute(builder: (_) => const AddonsManagementScreen()),
+              );
+            },
+          ),
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.badge, color: AppTheme.primaryOrange),
+            title: const Text('Restaurant Staff (Riders & Managers)'),
+            subtitle: const Text('Manage delivery riders and kitchen managers'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const StaffManagementScreen()),
+              );
+            },
+          ),
+          const Divider(),
+          ListTile(
+            leading: const Icon(Icons.manage_accounts, color: AppTheme.primaryOrange),
+            title: const Text('Edit Profile & UPI Settings'),
+            subtitle: const Text('Update owner name, restaurant details, photos & UPI ID'),
+            trailing: const Icon(Icons.chevron_right),
+            onTap: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const EditProfileScreen()),
               );
             },
           ),

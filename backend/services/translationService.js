@@ -1,5 +1,5 @@
 /**
- * SnapOrder Culinary Translation Service
+ * Dream Thali Culinary Translation Service
  * Built-in domain-specific translation dictionary and rule-based pipeline
  * for English -> Hindi ('hi') and Gujarati ('gu') menu items, thalis, and add-ons.
  */

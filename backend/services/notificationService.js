@@ -123,7 +123,7 @@ class NotificationService {
     const template = NOTIFICATION_TEMPLATES[templateKey];
     if (!template) {
       return {
-        title: data.defaultTitle || "SnapOrder Notification",
+        title: data.defaultTitle || "Dream Thali Notification",
         message: data.defaultBody || "",
       };
     }

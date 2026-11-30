@@ -1,4 +1,3 @@
-import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -30,9 +29,9 @@ class LocationService {
   LocationService._internal();
   LocationService();
 
-  static const String _prefKeyPermission = 'snaporder_location_permission';
-  static const String _prefKeyLat = 'snaporder_user_lat';
-  static const String _prefKeyLng = 'snaporder_user_lng';
+  static const String _prefKeyPermission = 'dreamthali_location_permission';
+  static const String _prefKeyLat = 'dreamthali_user_lat';
+  static const String _prefKeyLng = 'dreamthali_user_lng';
 
   LocationPermissionState _currentState = LocationPermissionState.notDetermined;
   UserLocation? _currentLocation;

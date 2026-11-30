@@ -125,6 +125,44 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  Future<void> updateUserProfile({
+    String? name,
+    String? preferredLanguage,
+    String? avatarUrl,
+  }) async {
+    _isLoading = true;
+    notifyListeners();
+    try {
+      final body = <String, dynamic>{};
+      if (name != null) body['name'] = name;
+      if (preferredLanguage != null) body['preferred_language'] = preferredLanguage;
+      if (avatarUrl != null) body['avatar_url'] = avatarUrl;
+
+      final res = await ApiService.put(ApiConstants.updateProfile, body);
+      if (res['success'] == true) {
+        _user = res['user'];
+        if (_user?['name'] != null) {
+          await StorageService.saveAuthData(
+            token: _token ?? '',
+            role: _role ?? '',
+            userId: int.tryParse('${_user?['id']}') ?? 0,
+            name: _user?['name'] ?? '',
+            phone: _user?['phone'] ?? '',
+          );
+        }
+        if (preferredLanguage != null) {
+          _locale = Locale(preferredLanguage);
+          await StorageService.setLanguage(preferredLanguage);
+        }
+      } else {
+        throw Exception(res['message'] ?? 'Failed to update profile');
+      }
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
   Future<void> registerCustomer({
     required String name,
     required String phone,
