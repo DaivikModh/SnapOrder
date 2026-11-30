@@ -1,4 +1,5 @@
 tiffin_platform_v1_migrations_and_agents
 tiffin_platform_v1_migrations_and_agents.zip
 .env
-*.env
+*.env
+opencode.json

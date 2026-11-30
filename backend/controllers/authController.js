@@ -233,6 +233,15 @@ const AuthController = {
       if (user.role === "owner") {
         const restRes = await db.query("SELECT * FROM restaurants WHERE owner_id = $1", [user.id]);
         restaurant = restRes.rowCount > 0 ? restRes.rows[0] : null;
+      } else if (user.role === "rider" || user.role === "manager") {
+        const staffRes = await db.query(
+          `SELECT r.*, rs.role as staff_role, rs.is_active as staff_active 
+           FROM restaurant_staff rs 
+           JOIN restaurants r ON r.id = rs.restaurant_id 
+           WHERE rs.user_id = $1 AND rs.is_active = TRUE`,
+          [user.id]
+        );
+        restaurant = staffRes.rowCount > 0 ? staffRes.rows[0] : null;
       } else if (user.role === "customer") {
         const custRes = await db.query(
           `SELECT cp.*, r.name as restaurant_name, r.approval_status as restaurant_status, r.contact_phone as restaurant_phone, r.upi_id as restaurant_upi
@@ -269,6 +278,15 @@ const AuthController = {
       if (user.role === "owner") {
         const restRes = await db.query("SELECT * FROM restaurants WHERE owner_id = $1", [user.id]);
         restaurant = restRes.rowCount > 0 ? restRes.rows[0] : null;
+      } else if (user.role === "rider" || user.role === "manager") {
+        const staffRes = await db.query(
+          `SELECT r.*, rs.role as staff_role, rs.is_active as staff_active 
+           FROM restaurant_staff rs 
+           JOIN restaurants r ON r.id = rs.restaurant_id 
+           WHERE rs.user_id = $1 AND rs.is_active = TRUE`,
+          [user.id]
+        );
+        restaurant = staffRes.rowCount > 0 ? staffRes.rows[0] : null;
       } else if (user.role === "customer") {
         const custRes = await db.query(
           `SELECT cp.*, r.name as restaurant_name, r.approval_status as restaurant_status, r.contact_phone as restaurant_phone, r.upi_id as restaurant_upi

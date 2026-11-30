@@ -160,18 +160,24 @@ class _ThaliTemplatesScreenState extends State<ThaliTemplatesScreen> {
                               ),
                               IconButton(
                                 icon: const Icon(Icons.delete_outline, color: Colors.red, size: 20),
-                                onPressed: components.length > 1
-                                    ? () {
-                                        setDialogState(() {
-                                          components.removeAt(idx);
-                                        });
-                                      }
-                                    : null,
+                                onPressed: () {
+                                  setDialogState(() {
+                                    components.removeAt(idx);
+                                  });
+                                },
                               ),
                             ],
                           ),
                         );
                       }),
+                      if (components.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 8.0),
+                          child: Text(
+                            'The thali is empty!',
+                            style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold, fontSize: 13),
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -184,11 +190,13 @@ class _ThaliTemplatesScreenState extends State<ThaliTemplatesScreen> {
               ),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primaryOrange),
-                onPressed: () async {
-                  if (!formKey.currentState!.validate()) return;
-                  Navigator.pop(ctx);
-                  try {
-                    final price = double.parse(priceCtrl.text.trim());
+                onPressed: components.isEmpty
+                    ? null
+                    : () async {
+                        if (!formKey.currentState!.validate()) return;
+                        Navigator.pop(ctx);
+                        try {
+                          final price = double.parse(priceCtrl.text.trim());
                     final formattedComponents = components.map((c) {
                       return {
                         'component_label_en': (c['component_label_en'] as String).trim(),

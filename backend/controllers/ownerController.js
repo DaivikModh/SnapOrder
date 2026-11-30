@@ -46,6 +46,12 @@ const OwnerController = {
         values.push(contact_phone.trim());
       }
       if (upi_id !== undefined) {
+        if (upi_id && upi_id.trim()) {
+          const vpaRegex = /^[\w.\-]+@[\w.\-]+$/;
+          if (!vpaRegex.test(upi_id.trim())) {
+            return res.status(400).json({ success: false, message: "Invalid UPI ID format (e.g., username@bank)" });
+          }
+        }
         updates.push(`upi_id = $${idx++}`);
         values.push(upi_id ? upi_id.trim() : null);
 
@@ -128,9 +134,10 @@ const OwnerController = {
   getCatalogue: async (req, res) => {
     try {
       const itemsRes = await db.query(
-        `SELECT fi.*, fc.name_en as category_name
+        `SELECT fi.*, fc.name_en as category_name, ac.name as addon_category_name
          FROM food_items fi
          LEFT JOIN food_categories fc ON fc.id = fi.category_id
+         LEFT JOIN addon_categories ac ON ac.id = fi.addon_category_id
          WHERE fi.restaurant_id = $1 AND fi.is_active = TRUE
          ORDER BY fi.id DESC`,
         [req.restaurant.id]
@@ -166,7 +173,7 @@ const OwnerController = {
   createFoodItem: async (req, res) => {
     const client = await db.getClient();
     try {
-      const { name_en, description_en, category_id, price, pieces, is_visible, is_available, photo_url, translations } = req.body;
+      const { name_en, description_en, category_id, addon_category_id, price, pieces, is_visible, is_available, photo_url, translations } = req.body;
 
       if (!name_en) {
         return res.status(400).json({ success: false, message: "Item name in English is required" });
@@ -177,11 +184,12 @@ const OwnerController = {
       await client.query("BEGIN");
 
       const itemRes = await client.query(
-        `INSERT INTO food_items (restaurant_id, category_id, name_en, description_en, price, pieces, is_visible, is_available, photo_url)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9) RETURNING *`,
+        `INSERT INTO food_items (restaurant_id, category_id, addon_category_id, name_en, description_en, price, pieces, is_visible, is_available, photo_url)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10) RETURNING *`,
         [
           req.restaurant.id,
           category_id || null,
+          addon_category_id || null,
           name_en.trim(),
           description_en ? description_en.trim() : null,
           parseFloat(price) || 0,
@@ -227,7 +235,7 @@ const OwnerController = {
     const client = await db.getClient();
     try {
       const { id } = req.params;
-      const { name_en, description_en, category_id, price, pieces, is_visible, is_available, photo_url, translations } = req.body;
+      const { name_en, description_en, category_id, addon_category_id, price, pieces, is_visible, is_available, photo_url, translations } = req.body;
 
       await client.query("BEGIN");
 
@@ -246,6 +254,10 @@ const OwnerController = {
       if (category_id !== undefined) {
         updates.push(`category_id = $${idx++}`);
         values.push(category_id || null);
+      }
+      if (addon_category_id !== undefined) {
+        updates.push(`addon_category_id = $${idx++}`);
+        values.push(addon_category_id || null);
       }
       if (price !== undefined) {
         updates.push(`price = $${idx++}`);
@@ -790,6 +802,7 @@ const OwnerController = {
       const result = await db.query(
         `SELECT dm.*, 
           (SELECT COUNT(*) FROM daily_menu_items WHERE daily_menu_id = dm.id) as item_count,
+          (SELECT COUNT(*) FROM daily_menu_item_components dmc JOIN daily_menu_items dmi ON dmi.id = dmc.daily_menu_item_id WHERE dmi.daily_menu_id = dm.id) as component_count,
           (SELECT name_en_snapshot FROM daily_menu_items WHERE daily_menu_id = dm.id ORDER BY display_order ASC LIMIT 1) as name_en_snapshot,
           (SELECT price FROM daily_menu_items WHERE daily_menu_id = dm.id ORDER BY display_order ASC LIMIT 1) as price
          FROM daily_menus dm
@@ -1066,15 +1079,17 @@ const OwnerController = {
         return res.status(404).json({ success: false, message: "Daily menu not found" });
       }
 
-      const countRes = await db.query(
-        "SELECT COUNT(*) FROM daily_menu_items WHERE daily_menu_id = $1",
+      const compCountRes = await db.query(
+        `SELECT COUNT(*) FROM daily_menu_item_components dmc
+         JOIN daily_menu_items dmi ON dmi.id = dmc.daily_menu_item_id
+         WHERE dmi.daily_menu_id = $1`,
         [id]
       );
 
-      if (parseInt(countRes.rows[0].count, 10) === 0) {
+      if (parseInt(compCountRes.rows[0].count, 10) === 0) {
         return res.status(400).json({
           success: false,
-          message: "Cannot publish an empty menu. Add at least one Thali item first.",
+          message: "The thali is empty!",
         });
       }
 
@@ -1376,7 +1391,7 @@ const OwnerController = {
 
         for (let i = 0; i < components.length; i++) {
           const c = components[i];
-          const label = (c.component_name_snapshot || c.component_label_en || c.food_name || "").trim();
+          const label = (c.component_name || c.component_name_snapshot || c.component_label_en || c.food_name || "").trim();
           if (!label) continue;
 
           const compRes = await client.query(
@@ -2003,17 +2018,23 @@ const OwnerController = {
   getCustomers: async (req, res) => {
     try {
       const { search } = req.query;
+      const restaurantId = req.restaurant.id;
+
+      // Fetch customers linked to this restaurant (via orders) + balances
       let query = `
-        SELECT id, name, phone, preferred_language, created_at
-        FROM users
-        WHERE role = 'customer' AND is_active = TRUE
+        SELECT DISTINCT u.id, u.name, u.phone, u.is_active, u.created_at,
+               COALESCE(cb.balance, 0) as balance
+        FROM users u
+        JOIN orders o ON o.customer_id = u.id AND o.restaurant_id = $1
+        LEFT JOIN customer_balances cb ON cb.customer_id = u.id AND cb.restaurant_id = $1
+        WHERE u.role = 'customer' AND u.is_active = TRUE
       `;
-      const params = [];
+      const params = [restaurantId];
       if (search && search.trim().length > 0) {
-        query += ` AND (name ILIKE $1 OR phone ILIKE $1)`;
+        query += ` AND (u.name ILIKE $2 OR u.phone ILIKE $2)`;
         params.push(`%${search.trim()}%`);
       }
-      query += ` ORDER BY name ASC, id ASC`;
+      query += ` ORDER BY u.name ASC, u.id ASC`;
       const result = await db.query(query, params);
       return res.json({ success: true, customers: result.rows });
     } catch (error) {
@@ -2376,6 +2397,503 @@ const OwnerController = {
       client.release();
     }
   },
+};
+
+// ============================================================
+// New methods added in Change 9
+// ============================================================
+
+// Restaurant Photo
+OwnerController.uploadRestaurantPhoto = async (req, res) => {
+  try {
+    if (!req.file) {
+      return res.status(400).json({ success: false, message: "No photo provided" });
+    }
+    const newPhotoUrl = `/uploads/avatars/${req.file.filename}`;
+
+    // Delete old photo file
+    const restRes = await db.query("SELECT photo_url FROM restaurants WHERE id = $1", [req.restaurant.id]);
+    const oldPhoto = restRes.rows[0]?.photo_url;
+    if (oldPhoto && oldPhoto.startsWith("/uploads/")) {
+      const oldPath = path.join(__dirname, "..", oldPhoto);
+      if (fs.existsSync(oldPath)) { try { fs.unlinkSync(oldPath); } catch (_) {} }
+    }
+
+    await db.query("UPDATE restaurants SET photo_url = $1, updated_at = NOW() WHERE id = $2", [newPhotoUrl, req.restaurant.id]);
+    return res.json({ success: true, photo_url: newPhotoUrl });
+  } catch (error) {
+    console.error("uploadRestaurantPhoto error:", error);
+    return res.status(500).json({ success: false, message: "Error uploading restaurant photo" });
+  }
+};
+
+OwnerController.deleteRestaurantPhoto = async (req, res) => {
+  try {
+    const restRes = await db.query("SELECT photo_url FROM restaurants WHERE id = $1", [req.restaurant.id]);
+    const oldPhoto = restRes.rows[0]?.photo_url;
+    if (oldPhoto && oldPhoto.startsWith("/uploads/")) {
+      const oldPath = path.join(__dirname, "..", oldPhoto);
+      if (fs.existsSync(oldPath)) { try { fs.unlinkSync(oldPath); } catch (_) {} }
+    }
+    await db.query("UPDATE restaurants SET photo_url = NULL, updated_at = NOW() WHERE id = $1", [req.restaurant.id]);
+    return res.json({ success: true, message: "Restaurant photo removed" });
+  } catch (error) {
+    console.error("deleteRestaurantPhoto error:", error);
+    return res.status(500).json({ success: false, message: "Error deleting restaurant photo" });
+  }
+};
+
+// Addon Categories
+OwnerController.getAddonCategories = async (req, res) => {
+  try {
+    const result = await db.query(
+      "SELECT * FROM addon_categories WHERE restaurant_id = $1 ORDER BY sort_order ASC, name ASC",
+      [req.restaurant.id]
+    );
+    return res.json({ success: true, categories: result.rows });
+  } catch (error) {
+    console.error("getAddonCategories error:", error);
+    return res.status(500).json({ success: false, message: "Error fetching addon categories" });
+  }
+};
+
+OwnerController.createAddonCategory = async (req, res) => {
+  try {
+    const { name, sort_order = 0 } = req.body;
+    if (!name || !name.trim()) return res.status(400).json({ success: false, message: "Category name is required" });
+    const result = await db.query(
+      "INSERT INTO addon_categories (restaurant_id, name, sort_order) VALUES ($1, $2, $3) RETURNING *",
+      [req.restaurant.id, name.trim(), sort_order]
+    );
+    return res.status(201).json({ success: true, category: result.rows[0] });
+  } catch (error) {
+    if (error.code === "23505") return res.status(400).json({ success: false, message: "A category with this name already exists" });
+    console.error("createAddonCategory error:", error);
+    return res.status(500).json({ success: false, message: "Error creating addon category" });
+  }
+};
+
+OwnerController.updateAddonCategory = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const { name, sort_order } = req.body;
+    const updates = []; const values = []; let idx = 1;
+    if (name) { updates.push(`name = $${idx++}`); values.push(name.trim()); }
+    if (sort_order !== undefined) { updates.push(`sort_order = $${idx++}`); values.push(sort_order); }
+    if (updates.length === 0) return res.status(400).json({ success: false, message: "Nothing to update" });
+    updates.push(`updated_at = NOW()`);
+    values.push(id); values.push(req.restaurant.id);
+    const result = await db.query(
+      `UPDATE addon_categories SET ${updates.join(", ")} WHERE id = $${idx++} AND restaurant_id = $${idx} RETURNING *`,
+      values
+    );
+    if (result.rowCount === 0) return res.status(404).json({ success: false, message: "Category not found" });
+    return res.json({ success: true, category: result.rows[0] });
+  } catch (error) {
+    console.error("updateAddonCategory error:", error);
+    return res.status(500).json({ success: false, message: "Error updating addon category" });
+  }
+};
+
+OwnerController.deleteAddonCategory = async (req, res) => {
+  const client = await db.getClient();
+  try {
+    const { id } = req.params;
+    const { move_to } = req.query; // optional: move items to another category
+
+    // Confirm category belongs to this restaurant
+    const catRes = await client.query("SELECT * FROM addon_categories WHERE id = $1 AND restaurant_id = $2", [id, req.restaurant.id]);
+    if (catRes.rowCount === 0) return res.status(404).json({ success: false, message: "Category not found" });
+
+    const itemCount = await client.query("SELECT COUNT(*) FROM food_items WHERE addon_category_id = $1 AND is_active = TRUE", [id]);
+    const count = parseInt(itemCount.rows[0].count, 10);
+
+    await client.query("BEGIN");
+
+    if (count > 0) {
+      if (move_to) {
+        // Move items to another category
+        const targetCat = await client.query("SELECT id FROM addon_categories WHERE id = $1 AND restaurant_id = $2", [move_to, req.restaurant.id]);
+        if (targetCat.rowCount === 0) {
+          await client.query("ROLLBACK");
+          return res.status(400).json({ success: false, message: "Target category not found" });
+        }
+        await client.query("UPDATE food_items SET addon_category_id = $1 WHERE addon_category_id = $2", [move_to, id]);
+      } else {
+        // Unassign items from this category
+        await client.query("UPDATE food_items SET addon_category_id = NULL WHERE addon_category_id = $1", [id]);
+      }
+    }
+
+    await client.query("DELETE FROM addon_categories WHERE id = $1", [id]);
+    await client.query("COMMIT");
+    return res.json({ success: true, message: "Category deleted", items_affected: count });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    console.error("deleteAddonCategory error:", error);
+    return res.status(500).json({ success: false, message: "Error deleting addon category" });
+  } finally {
+    client.release();
+  }
+};
+
+OwnerController.toggleAddonCategoryVisibility = async (req, res) => {
+  const client = await db.getClient();
+  try {
+    const { id } = req.params;
+    const { is_visible } = req.body;
+    if (typeof is_visible !== "boolean") return res.status(400).json({ success: false, message: "is_visible (boolean) is required" });
+
+    await client.query("BEGIN");
+    const catRes = await client.query(
+      "UPDATE addon_categories SET is_visible = $1, updated_at = NOW() WHERE id = $2 AND restaurant_id = $3 RETURNING *",
+      [is_visible, id, req.restaurant.id]
+    );
+    if (catRes.rowCount === 0) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ success: false, message: "Category not found" });
+    }
+
+    // If hiding category, make all items invisible
+    if (!is_visible) {
+      await client.query("UPDATE food_items SET is_visible = FALSE WHERE addon_category_id = $1 AND restaurant_id = $2", [id, req.restaurant.id]);
+    }
+
+    await client.query("COMMIT");
+    return res.json({ success: true, category: catRes.rows[0] });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    console.error("toggleAddonCategoryVisibility error:", error);
+    return res.status(500).json({ success: false, message: "Error updating category visibility" });
+  } finally {
+    client.release();
+  }
+};
+
+// Delivered & Pending
+OwnerController.deliverPendingOrder = async (req, res) => {
+  const client = await db.getClient();
+  try {
+    const { id } = req.params;
+
+    await client.query("BEGIN");
+
+    const orderRes = await client.query(
+      "SELECT o.*, p.payment_method, p.payment_status, p.amount as payment_amount FROM orders o LEFT JOIN payments p ON p.order_id = o.id WHERE o.id = $1 AND o.restaurant_id = $2 FOR UPDATE",
+      [id, req.restaurant.id]
+    );
+
+    if (orderRes.rowCount === 0) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ success: false, message: "Order not found" });
+    }
+
+    const order = orderRes.rows[0];
+    if (order.order_status !== "pending") {
+      await client.query("ROLLBACK");
+      return res.status(400).json({ success: false, message: `Cannot deliver order that is already ${order.order_status}` });
+    }
+
+    // Mark order delivered
+    const updatedOrder = (await client.query(
+      "UPDATE orders SET order_status = 'delivered', delivered_at = NOW() WHERE id = $1 RETURNING *",
+      [id]
+    )).rows[0];
+
+    // Calculate outstanding amount (total - already paid amount)
+    const totalAmount = parseFloat(order.total_amount);
+    const alreadyPaid = order.payment_status === "paid" ? parseFloat(order.payment_amount || 0) : 0;
+    const outstanding = Math.max(0, totalAmount - alreadyPaid);
+
+    if (outstanding > 0) {
+      // Idempotency key: prevent double-recording
+      const idempotencyKey = `pending_${id}_${req.restaurant.id}`;
+
+      // Check if ledger entry already exists
+      const existing = await client.query(
+        "SELECT id FROM customer_balance_ledger WHERE idempotency_key = $1",
+        [idempotencyKey]
+      );
+
+      if (existing.rowCount === 0) {
+        // Record pending debit in ledger
+        await client.query(
+          `INSERT INTO customer_balance_ledger 
+            (restaurant_id, customer_id, guest_name, guest_phone, entry_type, amount, order_id, note, created_by, idempotency_key)
+           VALUES ($1, $2, $3, $4, 'pending_debit', $5, $6, $7, $8, $9)`,
+          [
+            req.restaurant.id,
+            order.customer_id || null,
+            order.guest_customer_name || null,
+            order.guest_contact_phone || null,
+            outstanding,
+            id,
+            `Delivered & Pending: ₹${outstanding.toFixed(2)} outstanding`,
+            req.user.id,
+            idempotencyKey,
+          ]
+        );
+
+        // Update or insert cached balance
+        if (order.customer_id) {
+          await client.query(
+            `INSERT INTO customer_balances (restaurant_id, customer_id, balance, updated_at)
+             VALUES ($1, $2, $3, NOW())
+             ON CONFLICT (restaurant_id, customer_id)
+             DO UPDATE SET balance = customer_balances.balance + $3, updated_at = NOW()`,
+            [req.restaurant.id, order.customer_id, outstanding]
+          );
+        }
+      }
+    }
+
+    await client.query("COMMIT");
+    return res.json({
+      success: true,
+      message: "Order marked as delivered. Outstanding amount recorded.",
+      order: updatedOrder,
+      outstanding_amount: outstanding,
+    });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    console.error("deliverPendingOrder error:", error);
+    return res.status(500).json({ success: false, message: "Error completing delivery" });
+  } finally {
+    client.release();
+  }
+};
+
+// Customer details with balance and orders
+OwnerController.getCustomerDetails = async (req, res) => {
+  try {
+    const { customerId } = req.params;
+    const restaurantId = req.restaurant.id;
+
+    // Customer info
+    const custRes = await db.query(
+      "SELECT id, name, phone, is_active, created_at FROM users WHERE id = $1 AND role = 'customer'",
+      [customerId]
+    );
+    if (custRes.rowCount === 0) return res.status(404).json({ success: false, message: "Customer not found" });
+    const customer = custRes.rows[0];
+
+    // Balance
+    const balRes = await db.query(
+      "SELECT balance FROM customer_balances WHERE restaurant_id = $1 AND customer_id = $2",
+      [restaurantId, customerId]
+    );
+    const balance = balRes.rowCount > 0 ? parseFloat(balRes.rows[0].balance) : 0;
+
+    // Orders for this restaurant
+    const ordersRes = await db.query(
+      `SELECT o.id, o.created_at, o.order_status, o.total_amount, o.delivered_at,
+              p.payment_method, p.payment_status, p.amount as amount_paid
+       FROM orders o
+       LEFT JOIN payments p ON p.order_id = o.id
+       WHERE o.customer_id = $1 AND o.restaurant_id = $2
+       ORDER BY o.created_at DESC`,
+      [customerId, restaurantId]
+    );
+
+    // Ledger history
+    const ledgerRes = await db.query(
+      "SELECT * FROM customer_balance_ledger WHERE restaurant_id = $1 AND customer_id = $2 ORDER BY created_at DESC LIMIT 50",
+      [restaurantId, customerId]
+    );
+
+    return res.json({
+      success: true,
+      customer,
+      balance,
+      orders: ordersRes.rows,
+      ledger: ledgerRes.rows,
+    });
+  } catch (error) {
+    console.error("getCustomerDetails error:", error);
+    return res.status(500).json({ success: false, message: "Error fetching customer details" });
+  }
+};
+
+// Collect payment from customer
+OwnerController.collectCustomerPayment = async (req, res) => {
+  const client = await db.getClient();
+  try {
+    const { customerId } = req.params;
+    const { amount, note, payment_method = "cash" } = req.body;
+    const restaurantId = req.restaurant.id;
+
+    const collectAmount = parseFloat(amount);
+    if (isNaN(collectAmount) || collectAmount <= 0) {
+      return res.status(400).json({ success: false, message: "Amount must be greater than zero" });
+    }
+
+    await client.query("BEGIN");
+
+    // Get current balance
+    const balRes = await client.query(
+      "SELECT balance FROM customer_balances WHERE restaurant_id = $1 AND customer_id = $2 FOR UPDATE",
+      [restaurantId, customerId]
+    );
+    const currentBalance = balRes.rowCount > 0 ? parseFloat(balRes.rows[0].balance) : 0;
+
+    if (currentBalance <= 0) {
+      await client.query("ROLLBACK");
+      return res.status(400).json({ success: false, message: "No outstanding balance for this customer" });
+    }
+
+    // Allow partial collection; cap at current balance (no excess credit by default)
+    const actualCollect = Math.min(collectAmount, currentBalance);
+
+    // Record ledger entry (credit)
+    const idempotencyKey = `collect_${customerId}_${restaurantId}_${Date.now()}`;
+    await client.query(
+      `INSERT INTO customer_balance_ledger
+        (restaurant_id, customer_id, entry_type, amount, note, created_by, idempotency_key)
+       VALUES ($1, $2, 'collection_credit', $3, $4, $5, $6)`,
+      [restaurantId, customerId, actualCollect, note || `Payment collected (${payment_method})`, req.user.id, idempotencyKey]
+    );
+
+    // Update cached balance
+    const newBalance = currentBalance - actualCollect;
+    await client.query(
+      "UPDATE customer_balances SET balance = $1, updated_at = NOW() WHERE restaurant_id = $2 AND customer_id = $3",
+      [newBalance, restaurantId, customerId]
+    );
+
+    await client.query("COMMIT");
+    return res.json({ success: true, message: "Payment collected", amount_collected: actualCollect, new_balance: newBalance });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    console.error("collectCustomerPayment error:", error);
+    return res.status(500).json({ success: false, message: "Error recording payment" });
+  } finally {
+    client.release();
+  }
+};
+
+// Staff Management
+OwnerController.getStaff = async (req, res) => {
+  try {
+    const result = await db.query(
+      `SELECT rs.id, rs.role, rs.is_active, rs.created_at, u.id as user_id, u.name, u.phone
+       FROM restaurant_staff rs
+       JOIN users u ON u.id = rs.user_id
+       WHERE rs.restaurant_id = $1
+       ORDER BY rs.created_at DESC`,
+      [req.restaurant.id]
+    );
+    return res.json({ success: true, staff: result.rows });
+  } catch (error) {
+    console.error("getStaff error:", error);
+    return res.status(500).json({ success: false, message: "Error fetching staff" });
+  }
+};
+
+OwnerController.createStaff = async (req, res) => {
+  const client = await db.getClient();
+  try {
+    const { name, phone, password, role } = req.body;
+    if (!name || !phone || !password || !role) {
+      return res.status(400).json({ success: false, message: "Name, phone, password, and role are required" });
+    }
+    if (!["rider", "manager"].includes(role)) {
+      return res.status(400).json({ success: false, message: "Role must be 'rider' or 'manager'" });
+    }
+
+    const bcrypt = require("bcrypt");
+    const passwordHash = await bcrypt.hash(password, 12);
+
+    await client.query("BEGIN");
+
+    // Check phone uniqueness
+    const existing = await client.query("SELECT id FROM users WHERE phone = $1", [phone]);
+    if (existing.rowCount > 0) {
+      await client.query("ROLLBACK");
+      return res.status(400).json({ success: false, message: "Phone number already registered" });
+    }
+
+    // Create user
+    const userRes = await client.query(
+      `INSERT INTO users (name, phone, password_hash, role, preferred_language)
+       VALUES ($1, $2, $3, $4, 'en') RETURNING id, name, phone, role`,
+      [name.trim(), phone.trim(), passwordHash, role]
+    );
+    const user = userRes.rows[0];
+
+    // Create staff record
+    const staffRes = await client.query(
+      `INSERT INTO restaurant_staff (restaurant_id, user_id, role, created_by)
+       VALUES ($1, $2, $3, $4) RETURNING *`,
+      [req.restaurant.id, user.id, role, req.user.id]
+    );
+
+    await client.query("COMMIT");
+    return res.status(201).json({ success: true, staff: { ...staffRes.rows[0], ...user } });
+  } catch (error) {
+    await client.query("ROLLBACK");
+    console.error("createStaff error:", error);
+    return res.status(500).json({ success: false, message: "Error creating staff account" });
+  } finally {
+    client.release();
+  }
+};
+
+OwnerController.updateStaff = async (req, res) => {
+  try {
+    const { id } = req.params; // staff record id
+    const { name, role } = req.body;
+
+    // Verify staff belongs to this restaurant
+    const staffRes = await db.query("SELECT * FROM restaurant_staff WHERE id = $1 AND restaurant_id = $2", [id, req.restaurant.id]);
+    if (staffRes.rowCount === 0) return res.status(404).json({ success: false, message: "Staff not found" });
+
+    const staff = staffRes.rows[0];
+
+    if (name) {
+      await db.query("UPDATE users SET name = $1, updated_at = NOW() WHERE id = $2", [name.trim(), staff.user_id]);
+    }
+    if (role && ["rider", "manager"].includes(role)) {
+      await db.query("UPDATE users SET role = $1 WHERE id = $2", [role, staff.user_id]);
+      await db.query("UPDATE restaurant_staff SET role = $1, updated_at = NOW() WHERE id = $2", [role, id]);
+    }
+
+    return res.json({ success: true, message: "Staff updated" });
+  } catch (error) {
+    console.error("updateStaff error:", error);
+    return res.status(500).json({ success: false, message: "Error updating staff" });
+  }
+};
+
+OwnerController.deactivateStaff = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const result = await db.query(
+      "UPDATE restaurant_staff SET is_active = FALSE, updated_at = NOW() WHERE id = $1 AND restaurant_id = $2 RETURNING user_id",
+      [id, req.restaurant.id]
+    );
+    if (result.rowCount === 0) return res.status(404).json({ success: false, message: "Staff not found" });
+    await db.query("UPDATE users SET is_active = FALSE WHERE id = $1", [result.rows[0].user_id]);
+    return res.json({ success: true, message: "Staff deactivated" });
+  } catch (error) {
+    console.error("deactivateStaff error:", error);
+    return res.status(500).json({ success: false, message: "Error deactivating staff" });
+  }
+};
+
+OwnerController.activateStaff = async (req, res) => {
+  try {
+    const { id } = req.params;
+    const result = await db.query(
+      "UPDATE restaurant_staff SET is_active = TRUE, updated_at = NOW() WHERE id = $1 AND restaurant_id = $2 RETURNING user_id",
+      [id, req.restaurant.id]
+    );
+    if (result.rowCount === 0) return res.status(404).json({ success: false, message: "Staff not found" });
+    await db.query("UPDATE users SET is_active = TRUE WHERE id = $1", [result.rows[0].user_id]);
+    return res.json({ success: true, message: "Staff activated" });
+  } catch (error) {
+    console.error("activateStaff error:", error);
+    return res.status(500).json({ success: false, message: "Error activating staff" });
+  }
 };
 
 module.exports = OwnerController;

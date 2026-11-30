@@ -498,6 +498,14 @@ class _DailyMenuScreenState extends State<DailyMenuScreen> {
                           ),
                         );
                       }),
+                      if (components.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 8.0),
+                          child: Text(
+                            'The thali is empty!',
+                            style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold, fontSize: 13),
+                          ),
+                        ),
                     ],
                   ),
                 ),
@@ -510,19 +518,21 @@ class _DailyMenuScreenState extends State<DailyMenuScreen> {
               ),
               ElevatedButton(
                 style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primaryOrange),
-                onPressed: () async {
-                  if (!formKey.currentState!.validate()) return;
-                  Navigator.pop(ctx);
-                  try {
-                    final price = double.parse(priceCtrl.text.trim());
-                    final formattedComponents = components.map((c) {
-                      return {
-                        'component_name': (c['component_name'] as String).trim(),
-                        'quantity': double.tryParse('${c['quantity']}') ?? 1.0,
-                        'is_required': c['is_required'] != false,
-                        'is_modifiable': c['is_modifiable'] != false,
-                      };
-                    }).toList();
+                onPressed: components.isEmpty
+                    ? null
+                    : () async {
+                        if (!formKey.currentState!.validate()) return;
+                        Navigator.pop(ctx);
+                        try {
+                          final price = double.parse(priceCtrl.text.trim());
+                          final formattedComponents = components.map((c) {
+                            return {
+                              'component_name': (c['component_name'] as String).trim(),
+                              'quantity': double.tryParse('${c['quantity']}') ?? 1.0,
+                              'is_required': c['is_required'] != false,
+                              'is_modifiable': c['is_modifiable'] != false,
+                            };
+                          }).toList();
 
                     await owner.updateDailyMenu(
                       menu['id'],
@@ -716,36 +726,57 @@ class _DailyMenuScreenState extends State<DailyMenuScreen> {
                                 label: Text(l10n.translate('unpublish_menu'), style: const TextStyle(fontSize: 12)),
                               ),
                             ] else ...[
-                              ElevatedButton.icon(
-                                style: ElevatedButton.styleFrom(
-                                  backgroundColor: AppTheme.accentGreen,
-                                  padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-                                  minimumSize: const Size(60, 32),
-                                ),
-                                onPressed: () async {
-                                  LoadingDialog.show(context, message: 'Publishing menu...');
-                                  try {
-                                    await owner.publishDailyMenu(m['id']);
-                                    if (context.mounted) {
-                                      LoadingDialog.hide(context);
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        const SnackBar(content: Text('Menu published! Customers can now order.')),
-                                      );
-                                    }
-                                  } catch (e) {
-                                    if (context.mounted) {
-                                      LoadingDialog.hide(context);
-                                      ScaffoldMessenger.of(context).showSnackBar(
-                                        SnackBar(
-                                          content: Text('Error: ${e.toString().replaceAll("Exception: ", "")}'),
-                                          backgroundColor: Colors.red.shade700,
+                              Builder(
+                                builder: (ctx) {
+                                  final compCount = int.tryParse('${m['component_count'] ?? m['item_count'] ?? 1}') ?? 0;
+                                  final isEmptyThali = compCount == 0;
+
+                                  return Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      ElevatedButton.icon(
+                                        style: ElevatedButton.styleFrom(
+                                          backgroundColor: AppTheme.accentGreen,
+                                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                                          minimumSize: const Size(60, 32),
                                         ),
-                                      );
-                                    }
-                                  }
+                                        onPressed: isEmptyThali
+                                            ? null
+                                            : () async {
+                                                LoadingDialog.show(context, message: 'Publishing menu...');
+                                                try {
+                                                  await owner.publishDailyMenu(m['id']);
+                                                  if (context.mounted) {
+                                                    LoadingDialog.hide(context);
+                                                    ScaffoldMessenger.of(context).showSnackBar(
+                                                      const SnackBar(content: Text('Menu published! Customers can now order.')),
+                                                    );
+                                                  }
+                                                } catch (e) {
+                                                  if (context.mounted) {
+                                                    LoadingDialog.hide(context);
+                                                    ScaffoldMessenger.of(context).showSnackBar(
+                                                      SnackBar(
+                                                        content: Text(e.toString().replaceAll("Exception: ", "")),
+                                                        backgroundColor: Colors.red.shade700,
+                                                      ),
+                                                    );
+                                                  }
+                                                }
+                                              },
+                                        icon: const Icon(Icons.publish, size: 14),
+                                        label: Text(l10n.translate('publish_menu'), style: const TextStyle(fontSize: 12)),
+                                      ),
+                                      if (isEmptyThali) ...[
+                                        const SizedBox(width: 6),
+                                        const Text(
+                                          'The thali is empty!',
+                                          style: TextStyle(color: Colors.red, fontWeight: FontWeight.bold, fontSize: 12),
+                                        ),
+                                      ],
+                                    ],
+                                  );
                                 },
-                                icon: const Icon(Icons.publish, size: 14),
-                                label: Text(l10n.translate('publish_menu'), style: const TextStyle(fontSize: 12)),
                               ),
                               OutlinedButton.icon(
                                 onPressed: () => _showEditMenuDialog(context, owner, m),

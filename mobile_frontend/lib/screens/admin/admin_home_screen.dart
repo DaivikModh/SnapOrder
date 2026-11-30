@@ -5,7 +5,9 @@ import '../../core/theme/app_theme.dart';
 import '../../providers/admin_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../widgets/loading_dialog.dart';
+import '../../core/widgets/initials_avatar.dart';
 import '../auth/login_screen.dart';
+import '../profile/edit_profile_screen.dart';
 
 class AdminHomeScreen extends StatefulWidget {
   const AdminHomeScreen({super.key});
@@ -182,10 +184,10 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
               padding: const EdgeInsets.all(16),
               child: Row(
                 children: [
-                  CircleAvatar(
+                  InitialsAvatar(
+                    name: user['name'] ?? 'Admin',
+                    imageUrl: user['avatar_url'],
                     radius: 30,
-                    backgroundColor: AppTheme.primaryOrange.withValues(alpha: 0.15),
-                    child: const Icon(Icons.admin_panel_settings, size: 36, color: AppTheme.primaryOrange),
                   ),
                   const SizedBox(width: 16),
                   Expanded(
@@ -219,6 +221,16 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                         ),
                       ],
                     ),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.edit, color: AppTheme.primaryOrange),
+                    tooltip: 'Edit Profile',
+                    onPressed: () {
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute(builder: (_) => const EditProfileScreen()),
+                      );
+                    },
                   ),
                 ],
               ),

@@ -13,7 +13,9 @@ import 'screens/admin/admin_home_screen.dart';
 import 'screens/auth/language_selection_screen.dart';
 import 'screens/auth/login_screen.dart';
 import 'screens/customer/customer_home_screen.dart';
+import 'screens/manager/manager_home_screen.dart';
 import 'screens/owner/owner_home_screen.dart';
+import 'screens/rider/rider_home_screen.dart';
 
 void main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -39,12 +41,12 @@ void main() async {
 
   final authProvider = AuthProvider();
   await authProvider.initSession();
-  runApp(SnapOrderApp(authProvider: authProvider));
+  runApp(DreamThaliApp(authProvider: authProvider));
 }
 
-class SnapOrderApp extends StatelessWidget {
+class DreamThaliApp extends StatelessWidget {
   final AuthProvider? authProvider;
-  const SnapOrderApp({super.key, this.authProvider});
+  const DreamThaliApp({super.key, this.authProvider});
 
   @override
   Widget build(BuildContext context) {
@@ -59,7 +61,7 @@ class SnapOrderApp extends StatelessWidget {
       child: Consumer<AuthProvider>(
         builder: (context, auth, _) {
           return MaterialApp(
-            title: 'SnapOrder Tiffin Platform',
+            title: 'Dream Thali',
             debugShowCheckedModeBanner: false,
             theme: AppTheme.lightTheme,
             locale: auth.locale,
@@ -93,6 +95,10 @@ class SnapOrderApp extends StatelessWidget {
     switch (auth.role) {
       case 'owner':
         return const OwnerHomeScreen();
+      case 'rider':
+        return const RiderHomeScreen();
+      case 'manager':
+        return const ManagerHomeScreen();
       case 'admin':
         return const AdminHomeScreen();
       case 'customer':

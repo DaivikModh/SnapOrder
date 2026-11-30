@@ -15,7 +15,7 @@ class AppLocalizations {
 
   static final Map<String, Map<String, String>> _localizedValues = {
     'en': {
-      'app_title': 'SnapOrder Tiffin',
+      'app_title': 'Dream Thali',
       'login': 'Sign In',
       'register': 'Create Account',
       'phone': 'Phone Number',
@@ -141,12 +141,12 @@ class AppLocalizations {
       'select_customer': 'Select Customer',
       'guest_phone': 'Customer Phone (Optional)',
       'manual_order_created': 'Manual order placed successfully!',
-      'welcome_title': 'Welcome to SnapOrder',
+      'welcome_title': 'Welcome to Dream Thali',
       'choose_language_title': 'Choose Your Language',
       'choose_language_desc': 'Select your preferred language to proceed',
       'continue_btn': 'Continue',
       'location_permission_prompt': 'Allow Location Access',
-      'location_permission_subtitle': 'SnapOrder uses your location to show available tiffin services and deliver food right to your doorstep.',
+      'location_permission_subtitle': 'Dream Thali uses your location to show available tiffin services and deliver food right to your doorstep.',
     },
     'hi': {
       'app_title': 'स्नैपऑर्डर टिफिन',
