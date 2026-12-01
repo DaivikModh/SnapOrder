@@ -3,6 +3,7 @@ const path = require("path");
 const db = require("../config/db");
 const translationService = require("../services/translationService");
 const NotificationService = require("../services/notificationService");
+const { safeUnlinkDiskPath, safeDeleteUploadIfUnreferenced } = require("../middlewares/upload");
 
 const getTodayDateString = (tz = "Asia/Kolkata") => {
   return new Intl.DateTimeFormat("en-CA", {
@@ -1997,7 +1998,21 @@ const OwnerController = {
           COUNT(*) FILTER (WHERE o.order_status = 'delivered') as delivered_orders,
           COUNT(*) FILTER (WHERE o.order_status = 'cancelled') as cancelled_orders,
           COALESCE(SUM(o.total_amount), 0) as gross_order_value,
-          COALESCE(SUM(o.total_amount) FILTER (WHERE o.order_status = 'delivered' AND p.payment_status = 'paid'), 0) as collected_sales,
+          COALESCE(
+            SUM(
+              CASE
+                WHEN o.order_status = 'delivered' AND p.payment_status = 'paid' THEN o.total_amount
+                WHEN o.order_status = 'delivered' AND COALESCE(p.payment_status, 'pending') <> 'paid' THEN
+                  LEAST(o.total_amount, COALESCE((
+                    SELECT SUM(l.amount)
+                    FROM customer_balance_ledger l
+                    WHERE l.order_id = o.id AND l.entry_type = 'collection_credit'
+                  ), 0))
+                ELSE 0
+              END
+            ),
+            0
+          ) as collected_sales,
           COALESCE(SUM(o.total_amount) FILTER (WHERE o.order_status = 'cancelled'), 0) as cancelled_value
          FROM orders o
          LEFT JOIN payments p ON p.order_id = o.id
@@ -2020,9 +2035,9 @@ const OwnerController = {
       const { search } = req.query;
       const restaurantId = req.restaurant.id;
 
-      // Fetch customers linked to this restaurant (via orders) + balances
+      // Fetch customers linked to this restaurant (via orders) + balances + avatar_url
       let query = `
-        SELECT DISTINCT u.id, u.name, u.phone, u.is_active, u.created_at,
+        SELECT DISTINCT u.id, u.name, u.phone, u.avatar_url, u.is_active, u.created_at,
                COALESCE(cb.balance, 0) as balance
         FROM users u
         JOIN orders o ON o.customer_id = u.id AND o.restaurant_id = $1
@@ -2405,23 +2420,31 @@ const OwnerController = {
 
 // Restaurant Photo
 OwnerController.uploadRestaurantPhoto = async (req, res) => {
+  if (!req.file) {
+    return res.status(400).json({ success: false, message: "No photo provided" });
+  }
+  const newPhotoUrl = `/uploads/restaurants/${req.file.filename}`;
   try {
-    if (!req.file) {
-      return res.status(400).json({ success: false, message: "No photo provided" });
-    }
-    const newPhotoUrl = `/uploads/avatars/${req.file.filename}`;
-
-    // Delete old photo file
     const restRes = await db.query("SELECT photo_url FROM restaurants WHERE id = $1", [req.restaurant.id]);
     const oldPhoto = restRes.rows[0]?.photo_url;
-    if (oldPhoto && oldPhoto.startsWith("/uploads/")) {
-      const oldPath = path.join(__dirname, "..", oldPhoto);
-      if (fs.existsSync(oldPath)) { try { fs.unlinkSync(oldPath); } catch (_) {} }
+
+    const updated = await db.query(
+      "UPDATE restaurants SET photo_url = $1, updated_at = NOW() WHERE id = $2 RETURNING *",
+      [newPhotoUrl, req.restaurant.id]
+    );
+
+    if (oldPhoto && oldPhoto !== newPhotoUrl) {
+      await safeDeleteUploadIfUnreferenced(db, oldPhoto);
     }
 
-    await db.query("UPDATE restaurants SET photo_url = $1, updated_at = NOW() WHERE id = $2", [newPhotoUrl, req.restaurant.id]);
-    return res.json({ success: true, photo_url: newPhotoUrl });
+    return res.json({
+      success: true,
+      message: "Restaurant photo uploaded successfully",
+      photo_url: newPhotoUrl,
+      restaurant: updated.rows[0],
+    });
   } catch (error) {
+    safeUnlinkDiskPath(req.file.path);
     console.error("uploadRestaurantPhoto error:", error);
     return res.status(500).json({ success: false, message: "Error uploading restaurant photo" });
   }
@@ -2431,12 +2454,21 @@ OwnerController.deleteRestaurantPhoto = async (req, res) => {
   try {
     const restRes = await db.query("SELECT photo_url FROM restaurants WHERE id = $1", [req.restaurant.id]);
     const oldPhoto = restRes.rows[0]?.photo_url;
-    if (oldPhoto && oldPhoto.startsWith("/uploads/")) {
-      const oldPath = path.join(__dirname, "..", oldPhoto);
-      if (fs.existsSync(oldPath)) { try { fs.unlinkSync(oldPath); } catch (_) {} }
+
+    const updated = await db.query(
+      "UPDATE restaurants SET photo_url = NULL, updated_at = NOW() WHERE id = $1 RETURNING *",
+      [req.restaurant.id]
+    );
+
+    if (oldPhoto) {
+      await safeDeleteUploadIfUnreferenced(db, oldPhoto);
     }
-    await db.query("UPDATE restaurants SET photo_url = NULL, updated_at = NOW() WHERE id = $1", [req.restaurant.id]);
-    return res.json({ success: true, message: "Restaurant photo removed" });
+
+    return res.json({
+      success: true,
+      message: "Restaurant photo removed",
+      restaurant: updated.rows[0],
+    });
   } catch (error) {
     console.error("deleteRestaurantPhoto error:", error);
     return res.status(500).json({ success: false, message: "Error deleting restaurant photo" });
@@ -2572,15 +2604,19 @@ OwnerController.toggleAddonCategoryVisibility = async (req, res) => {
 
 // Delivered & Pending
 OwnerController.deliverPendingOrder = async (req, res) => {
+  const orderId = parseInt(req.params.id, 10);
+  if (isNaN(orderId) || orderId <= 0) {
+    return res.status(400).json({ success: false, message: "Invalid order ID" });
+  }
+
   const client = await db.getClient();
   try {
-    const { id } = req.params;
-
     await client.query("BEGIN");
 
+    // Lock only the orders row first (never FOR UPDATE across nullable LEFT JOIN)
     const orderRes = await client.query(
-      "SELECT o.*, p.payment_method, p.payment_status, p.amount as payment_amount FROM orders o LEFT JOIN payments p ON p.order_id = o.id WHERE o.id = $1 AND o.restaurant_id = $2 FOR UPDATE",
-      [id, req.restaurant.id]
+      "SELECT * FROM orders WHERE id = $1 AND restaurant_id = $2 FOR UPDATE",
+      [orderId, req.restaurant.id]
     );
 
     if (orderRes.rowCount === 0) {
@@ -2589,63 +2625,122 @@ OwnerController.deliverPendingOrder = async (req, res) => {
     }
 
     const order = orderRes.rows[0];
-    if (order.order_status !== "pending") {
+    if (order.order_status === "cancelled") {
       await client.query("ROLLBACK");
-      return res.status(400).json({ success: false, message: `Cannot deliver order that is already ${order.order_status}` });
+      return res.status(400).json({
+        success: false,
+        message: "Cannot mark a cancelled order as delivered",
+      });
     }
 
-    // Mark order delivered
-    const updatedOrder = (await client.query(
-      "UPDATE orders SET order_status = 'delivered', delivered_at = NOW() WHERE id = $1 RETURNING *",
-      [id]
-    )).rows[0];
+    // Query payments separately with row lock
+    const pRes = await client.query(
+      "SELECT * FROM payments WHERE order_id = $1 FOR UPDATE",
+      [orderId]
+    );
+    const paymentRows = pRes.rows;
 
-    // Calculate outstanding amount (total - already paid amount)
+    const orderIdempotencyKey = `pending_${orderId}_${req.restaurant.id}`;
+    const existingLedgerRes = await client.query(
+      "SELECT * FROM customer_balance_ledger WHERE idempotency_key = $1",
+      [orderIdempotencyKey]
+    );
+
     const totalAmount = parseFloat(order.total_amount);
-    const alreadyPaid = order.payment_status === "paid" ? parseFloat(order.payment_amount || 0) : 0;
-    const outstanding = Math.max(0, totalAmount - alreadyPaid);
+    const paidFromPayments = paymentRows
+      .filter((p) => p.payment_status === "paid")
+      .reduce((acc, p) => acc + parseFloat(p.amount || 0), 0);
 
+    let alreadyPaid = paidFromPayments;
+    if (alreadyPaid === 0) {
+      const creditRes = await client.query(
+        `SELECT COALESCE(SUM(amount), 0) as collected
+         FROM customer_balance_ledger
+         WHERE order_id = $1 AND entry_type = 'collection_credit'`,
+        [orderId]
+      );
+      alreadyPaid = parseFloat(creditRes.rows[0].collected || 0);
+    }
+
+    const outstanding = Math.max(0, Math.round((totalAmount - alreadyPaid) * 100) / 100);
+
+    // Idempotent retry protection: if already marked Delivered & Pending and still unpaid,
+    // return success without duplicate debit. If already settled/paid, reject with 400.
+    if (order.order_status === "delivered") {
+      if (existingLedgerRes.rowCount > 0 && outstanding > 0) {
+        let currentBalance = null;
+        if (order.customer_id) {
+          const balRes = await client.query(
+            "SELECT balance FROM customer_balances WHERE restaurant_id = $1 AND customer_id = $2",
+            [req.restaurant.id, order.customer_id]
+          );
+          currentBalance = balRes.rowCount > 0 ? parseFloat(balRes.rows[0].balance) : 0;
+        }
+        await client.query("COMMIT");
+        return res.json({
+          success: true,
+          already_processed: true,
+          message: "Order is already marked as Delivered & Pending.",
+          order,
+          outstanding_amount: outstanding,
+          customer_balance: currentBalance,
+        });
+      }
+
+      await client.query("ROLLBACK");
+      return res.status(400).json({
+        success: false,
+        message: "Order has already been marked as delivered and paid",
+      });
+    }
+
+    // Mark order delivered (keep payment pending; never mark unpaid orders as paid)
+    const updatedOrder = (
+      await client.query(
+        "UPDATE orders SET order_status = 'delivered', delivered_at = NOW() WHERE id = $1 RETURNING *",
+        [orderId]
+      )
+    ).rows[0];
+
+    let updatedCustomerBalance = null;
     if (outstanding > 0) {
-      // Idempotency key: prevent double-recording
-      const idempotencyKey = `pending_${id}_${req.restaurant.id}`;
-
-      // Check if ledger entry already exists
-      const existing = await client.query(
-        "SELECT id FROM customer_balance_ledger WHERE idempotency_key = $1",
-        [idempotencyKey]
+      const insertedLedger = await client.query(
+        `INSERT INTO customer_balance_ledger 
+          (restaurant_id, customer_id, guest_name, guest_phone, entry_type, amount, order_id, note, created_by, idempotency_key)
+         VALUES ($1, $2, $3, $4, 'pending_debit', $5, $6, $7, $8, $9)
+         ON CONFLICT (idempotency_key) DO NOTHING
+         RETURNING id`,
+        [
+          req.restaurant.id,
+          order.customer_id || null,
+          order.guest_customer_name || null,
+          order.guest_contact_phone || null,
+          outstanding,
+          orderId,
+          `Delivered & Pending: ₹${outstanding.toFixed(2)} outstanding`,
+          req.user.id,
+          orderIdempotencyKey,
+        ]
       );
 
-      if (existing.rowCount === 0) {
-        // Record pending debit in ledger
-        await client.query(
-          `INSERT INTO customer_balance_ledger 
-            (restaurant_id, customer_id, guest_name, guest_phone, entry_type, amount, order_id, note, created_by, idempotency_key)
-           VALUES ($1, $2, $3, $4, 'pending_debit', $5, $6, $7, $8, $9)`,
-          [
-            req.restaurant.id,
-            order.customer_id || null,
-            order.guest_customer_name || null,
-            order.guest_contact_phone || null,
-            outstanding,
-            id,
-            `Delivered & Pending: ₹${outstanding.toFixed(2)} outstanding`,
-            req.user.id,
-            idempotencyKey,
-          ]
+      if (insertedLedger.rowCount > 0 && order.customer_id) {
+        const balUpsert = await client.query(
+          `INSERT INTO customer_balances (restaurant_id, customer_id, balance, updated_at)
+           VALUES ($1, $2, $3, NOW())
+           ON CONFLICT (restaurant_id, customer_id)
+           DO UPDATE SET balance = ROUND((customer_balances.balance + $3)::numeric, 2), updated_at = NOW()
+           RETURNING balance`,
+          [req.restaurant.id, order.customer_id, outstanding]
         );
-
-        // Update or insert cached balance
-        if (order.customer_id) {
-          await client.query(
-            `INSERT INTO customer_balances (restaurant_id, customer_id, balance, updated_at)
-             VALUES ($1, $2, $3, NOW())
-             ON CONFLICT (restaurant_id, customer_id)
-             DO UPDATE SET balance = customer_balances.balance + $3, updated_at = NOW()`,
-            [req.restaurant.id, order.customer_id, outstanding]
-          );
-        }
+        updatedCustomerBalance = parseFloat(balUpsert.rows[0].balance);
       }
     }
+
+    await client.query(
+      `INSERT INTO audit_events (actor_user_id, restaurant_id, event_type, entity_type, entity_id, details)
+       VALUES ($1, $2, 'order_delivered_pending', 'order', $3, $4::jsonb)`,
+      [req.user.id, req.restaurant.id, orderId, JSON.stringify({ outstanding_amount: outstanding })]
+    );
 
     await client.query("COMMIT");
     return res.json({
@@ -2653,9 +2748,12 @@ OwnerController.deliverPendingOrder = async (req, res) => {
       message: "Order marked as delivered. Outstanding amount recorded.",
       order: updatedOrder,
       outstanding_amount: outstanding,
+      customer_balance: updatedCustomerBalance,
     });
   } catch (error) {
-    await client.query("ROLLBACK");
+    try {
+      await client.query("ROLLBACK");
+    } catch (_) {}
     console.error("deliverPendingOrder error:", error);
     return res.status(500).json({ success: false, message: "Error completing delivery" });
   } finally {
@@ -2666,12 +2764,15 @@ OwnerController.deliverPendingOrder = async (req, res) => {
 // Customer details with balance and orders
 OwnerController.getCustomerDetails = async (req, res) => {
   try {
-    const { customerId } = req.params;
+    const customerId = parseInt(req.params.customerId, 10);
+    if (isNaN(customerId) || customerId <= 0) {
+      return res.status(400).json({ success: false, message: "Invalid customer ID" });
+    }
     const restaurantId = req.restaurant.id;
 
     // Customer info
     const custRes = await db.query(
-      "SELECT id, name, phone, is_active, created_at FROM users WHERE id = $1 AND role = 'customer'",
+      "SELECT id, name, phone, avatar_url, is_active, created_at FROM users WHERE id = $1 AND role = 'customer'",
       [customerId]
     );
     if (custRes.rowCount === 0) return res.status(404).json({ success: false, message: "Customer not found" });
@@ -2684,16 +2785,39 @@ OwnerController.getCustomerDetails = async (req, res) => {
     );
     const balance = balRes.rowCount > 0 ? parseFloat(balRes.rows[0].balance) : 0;
 
-    // Orders for this restaurant
+    // Orders for this restaurant with accurate paid and outstanding amounts
     const ordersRes = await db.query(
       `SELECT o.id, o.created_at, o.order_status, o.total_amount, o.delivered_at,
-              p.payment_method, p.payment_status, p.amount as amount_paid
+              p.payment_method, p.payment_status, p.amount as payment_record_amount,
+              COALESCE((
+                SELECT SUM(l.amount)
+                FROM customer_balance_ledger l
+                WHERE l.order_id = o.id AND l.entry_type = 'collection_credit'
+              ), 0) as ledger_collected
        FROM orders o
        LEFT JOIN payments p ON p.order_id = o.id
        WHERE o.customer_id = $1 AND o.restaurant_id = $2
        ORDER BY o.created_at DESC`,
       [customerId, restaurantId]
     );
+
+    const orders = ordersRes.rows.map((o) => {
+      const totalAmt = parseFloat(o.total_amount || 0);
+      const isPaid = o.payment_status === "paid";
+      const collected = isPaid
+        ? parseFloat(o.payment_record_amount || totalAmt)
+        : parseFloat(o.ledger_collected || 0);
+      const amountPaid = Math.min(totalAmt, Math.max(0, Math.round(collected * 100) / 100));
+      const outstanding =
+        o.order_status === "cancelled"
+          ? 0
+          : Math.max(0, Math.round((totalAmt - amountPaid) * 100) / 100);
+      return {
+        ...o,
+        amount_paid: amountPaid,
+        outstanding_amount: outstanding,
+      };
+    });
 
     // Ledger history
     const ledgerRes = await db.query(
@@ -2705,7 +2829,7 @@ OwnerController.getCustomerDetails = async (req, res) => {
       success: true,
       customer,
       balance,
-      orders: ordersRes.rows,
+      orders,
       ledger: ledgerRes.rows,
     });
   } catch (error) {
@@ -2714,22 +2838,59 @@ OwnerController.getCustomerDetails = async (req, res) => {
   }
 };
 
-// Collect payment from customer
+// Collect payment from customer (with FIFO allocation & idempotency)
 OwnerController.collectCustomerPayment = async (req, res) => {
+  const customerId = parseInt(req.params.customerId, 10);
+  if (isNaN(customerId) || customerId <= 0) {
+    return res.status(400).json({ success: false, message: "Invalid customer ID" });
+  }
+
   const client = await db.getClient();
   try {
-    const { customerId } = req.params;
-    const { amount, note, payment_method = "cash" } = req.body;
+    const { amount, note, payment_method = "cash", idempotency_key: bodyIdempKey } = req.body;
+    const clientIdempKey = req.headers["idempotency-key"] || bodyIdempKey;
     const restaurantId = req.restaurant.id;
 
-    const collectAmount = parseFloat(amount);
+    const collectAmount = Math.round(parseFloat(amount) * 100) / 100;
     if (isNaN(collectAmount) || collectAmount <= 0) {
       return res.status(400).json({ success: false, message: "Amount must be greater than zero" });
     }
 
     await client.query("BEGIN");
 
-    // Get current balance
+    // Check explicit client idempotency key to avoid duplicate payment collection on retry
+    const safeClientKey = clientIdempKey
+      ? `collect_${customerId}_${restaurantId}_${String(clientIdempKey).slice(0, 64)}`
+      : null;
+
+    if (safeClientKey) {
+      const priorRes = await client.query(
+        "SELECT * FROM customer_balance_ledger WHERE restaurant_id = $1 AND customer_id = $2 AND idempotency_key LIKE $3",
+        [restaurantId, customerId, `${safeClientKey}%`]
+      );
+      if (priorRes.rowCount > 0) {
+        const balRes = await client.query(
+          "SELECT balance FROM customer_balances WHERE restaurant_id = $1 AND customer_id = $2",
+          [restaurantId, customerId]
+        );
+        const curBal = balRes.rowCount > 0 ? parseFloat(balRes.rows[0].balance) : 0;
+        const prevCollected = priorRes.rows.reduce((s, r) => s + parseFloat(r.amount || 0), 0);
+        await client.query("COMMIT");
+        return res.json({
+          success: true,
+          already_processed: true,
+          message: "Payment already recorded",
+          amount_collected: prevCollected,
+          new_balance: curBal,
+          allocations: priorRes.rows.map((r) => ({
+            order_id: r.order_id,
+            allocated_amount: parseFloat(r.amount),
+          })),
+        });
+      }
+    }
+
+    // Lock customer balance row
     const balRes = await client.query(
       "SELECT balance FROM customer_balances WHERE restaurant_id = $1 AND customer_id = $2 FOR UPDATE",
       [restaurantId, customerId]
@@ -2741,29 +2902,127 @@ OwnerController.collectCustomerPayment = async (req, res) => {
       return res.status(400).json({ success: false, message: "No outstanding balance for this customer" });
     }
 
-    // Allow partial collection; cap at current balance (no excess credit by default)
+    // Allow partial/full collection capped at outstanding balance (Change 9 rule)
     const actualCollect = Math.min(collectAmount, currentBalance);
+    let remainingToAllocate = actualCollect;
+    const baseKey = safeClientKey || `collect_${customerId}_${restaurantId}_${Date.now()}_${Math.floor(Math.random() * 10000)}`;
+    const allocations = [];
 
-    // Record ledger entry (credit)
-    const idempotencyKey = `collect_${customerId}_${restaurantId}_${Date.now()}`;
-    await client.query(
-      `INSERT INTO customer_balance_ledger
-        (restaurant_id, customer_id, entry_type, amount, note, created_by, idempotency_key)
-       VALUES ($1, $2, 'collection_credit', $3, $4, $5, $6)`,
-      [restaurantId, customerId, actualCollect, note || `Payment collected (${payment_method})`, req.user.id, idempotencyKey]
+    // FIFO across oldest unpaid delivered orders
+    const pendingOrdersRes = await client.query(
+      `SELECT o.id, o.total_amount, p.payment_method, p.payment_status,
+              COALESCE((
+                SELECT SUM(l.amount)
+                FROM customer_balance_ledger l
+                WHERE l.order_id = o.id AND l.entry_type = 'collection_credit'
+              ), 0) as already_collected
+       FROM orders o
+       LEFT JOIN payments p ON p.order_id = o.id
+       WHERE o.restaurant_id = $1 AND o.customer_id = $2
+         AND o.order_status = 'delivered'
+         AND COALESCE(p.payment_status, 'pending') <> 'paid'
+       ORDER BY o.delivered_at ASC NULLS FIRST, o.created_at ASC, o.id ASC
+       FOR UPDATE OF o`,
+      [restaurantId, customerId]
     );
 
-    // Update cached balance
-    const newBalance = currentBalance - actualCollect;
+    for (const ord of pendingOrdersRes.rows) {
+      if (remainingToAllocate <= 0.009) break;
+      const ordTotal = parseFloat(ord.total_amount || 0);
+      const ordPaid = parseFloat(ord.already_collected || 0);
+      const ordDue = Math.max(0, Math.round((ordTotal - ordPaid) * 100) / 100);
+      if (ordDue <= 0) continue;
+
+      const alloc = Math.min(remainingToAllocate, ordDue);
+      remainingToAllocate = Math.round((remainingToAllocate - alloc) * 100) / 100;
+
+      await client.query(
+        `INSERT INTO customer_balance_ledger
+          (restaurant_id, customer_id, entry_type, amount, order_id, note, created_by, idempotency_key)
+         VALUES ($1, $2, 'collection_credit', $3, $4, $5, $6, $7)`,
+        [
+          restaurantId,
+          customerId,
+          alloc,
+          ord.id,
+          note && note.trim() ? note.trim() : `Payment collected (${payment_method}) for Order #${ord.id}`,
+          req.user.id,
+          `${baseKey}_ord_${ord.id}`,
+        ]
+      );
+
+      const settled = ordPaid + alloc >= ordTotal - 0.009;
+      if (settled) {
+        await client.query(
+          `UPDATE payments
+           SET payment_status = 'paid',
+               verification_status = CASE WHEN payment_method = 'upi' THEN 'verified' ELSE 'not_required' END,
+               verified_by = CASE WHEN payment_method = 'upi' THEN $1 ELSE verified_by END,
+               verified_at = CASE WHEN payment_method = 'upi' THEN NOW() ELSE verified_at END,
+               updated_at = NOW()
+           WHERE order_id = $2`,
+          [req.user.id, ord.id]
+        );
+      }
+
+      allocations.push({
+        order_id: ord.id,
+        allocated_amount: alloc,
+        settled,
+      });
+    }
+
+    // Any remaining amount not tied to a specific order
+    if (remainingToAllocate > 0.009) {
+      await client.query(
+        `INSERT INTO customer_balance_ledger
+          (restaurant_id, customer_id, entry_type, amount, order_id, note, created_by, idempotency_key)
+         VALUES ($1, $2, 'collection_credit', $3, NULL, $4, $5, $6)`,
+        [
+          restaurantId,
+          customerId,
+          remainingToAllocate,
+          note && note.trim() ? note.trim() : `Payment collected (${payment_method})`,
+          req.user.id,
+          `${baseKey}_unalloc`,
+        ]
+      );
+      allocations.push({
+        order_id: null,
+        allocated_amount: remainingToAllocate,
+        settled: false,
+      });
+    }
+
+    const newBalance = Math.max(0, Math.round((currentBalance - actualCollect) * 100) / 100);
     await client.query(
       "UPDATE customer_balances SET balance = $1, updated_at = NOW() WHERE restaurant_id = $2 AND customer_id = $3",
       [newBalance, restaurantId, customerId]
     );
 
+    await client.query(
+      `INSERT INTO audit_events (actor_user_id, restaurant_id, event_type, entity_type, entity_id, details)
+       VALUES ($1, $2, 'customer_payment_collected', 'user', $3, $4::jsonb)`,
+      [
+        req.user.id,
+        restaurantId,
+        customerId,
+        JSON.stringify({ amount_collected: actualCollect, payment_method, allocations }),
+      ]
+    );
+
     await client.query("COMMIT");
-    return res.json({ success: true, message: "Payment collected", amount_collected: actualCollect, new_balance: newBalance });
+    return res.json({
+      success: true,
+      message: "Payment collected",
+      amount_collected: actualCollect,
+      new_balance: newBalance,
+      allocations,
+    });
   } catch (error) {
-    await client.query("ROLLBACK");
+    try {
+      await client.query("ROLLBACK");
+    } catch (_) {}
     console.error("collectCustomerPayment error:", error);
     return res.status(500).json({ success: false, message: "Error recording payment" });
   } finally {

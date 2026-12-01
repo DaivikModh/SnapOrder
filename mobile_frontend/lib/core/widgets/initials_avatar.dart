@@ -2,10 +2,10 @@ import 'package:flutter/material.dart';
 import '../constants/api_constants.dart';
 
 /// Shows a circular avatar:
-/// - If [imageUrl] is non-null and non-empty, loads it as a NetworkImage.
+/// - If [imageUrl] is non-null and non-empty, loads it as a NetworkImage with loading & error fallback.
 /// - On image error or when no URL is given, shows initials derived from [name].
 /// - Initials: first letter of first word + first letter of second word (uppercased).
-///   Falls back to '?' for empty/whitespace/non-Latin names.
+///   Falls back to '?' for empty/whitespace names.
 class InitialsAvatar extends StatelessWidget {
   final String? name;
   final String? imageUrl;
@@ -35,10 +35,7 @@ class InitialsAvatar extends StatelessWidget {
 
   static String _firstLetter(String word) {
     if (word.isEmpty) return '';
-    // Get the first character (may be multi-byte)
-    final ch = String.fromCharCode(word.runes.first).toUpperCase();
-    // If it's a letter (Latin or non-Latin), use it; otherwise empty
-    return ch;
+    return String.fromCharCode(word.runes.first).toUpperCase();
   }
 
   String _fullImageUrl() {
@@ -64,6 +61,10 @@ class InitialsAvatar extends StatelessWidget {
             width: radius * 2,
             height: radius * 2,
             fit: BoxFit.cover,
+            loadingBuilder: (context, child, loadingProgress) {
+              if (loadingProgress == null) return child;
+              return _buildInitials(bg, tc, fs, initials, radius);
+            },
             errorBuilder: (context, error, stackTrace) => _buildInitials(bg, tc, fs, initials, radius),
           ),
         ),

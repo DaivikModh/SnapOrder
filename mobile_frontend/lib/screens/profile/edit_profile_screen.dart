@@ -1,6 +1,8 @@
+import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
+import '../../core/services/api_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../core/widgets/initials_avatar.dart';
 import '../../providers/auth_provider.dart';
@@ -23,8 +25,19 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
   String? _selectedLanguage;
   bool _isSaving = false;
-  String? _avatarUrl;
-  String? _restaurantPhotoUrl;
+
+  // User avatar state (preview before saving)
+  String? _savedAvatarUrl;
+  Uint8List? _pendingAvatarBytes;
+  String? _pendingAvatarFilename;
+  bool _removeAvatarRequested = false;
+
+  // Restaurant photo state for owners (preview before saving)
+  String? _savedRestaurantPhotoUrl;
+  Uint8List? _pendingRestaurantPhotoBytes;
+  String? _pendingRestaurantPhotoFilename;
+  bool _removeRestaurantPhotoRequested = false;
+
   final ImagePicker _picker = ImagePicker();
 
   @override
@@ -35,7 +48,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
 
     _nameController.text = auth.user?['name'] ?? '';
     _selectedLanguage = auth.user?['preferred_language'] ?? auth.locale.languageCode;
-    _avatarUrl = auth.user?['avatar_url'];
+    _savedAvatarUrl = auth.user?['avatar_url'];
 
     if (auth.role == 'owner') {
       final rest = owner.restaurant ?? auth.restaurant ?? {};
@@ -43,7 +56,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       _upiIdController.text = rest['upi_id'] ?? '';
       _contactPhoneController.text = rest['contact_phone'] ?? '';
       _addressController.text = rest['address'] ?? '';
-      _restaurantPhotoUrl = rest['photo_url'];
+      _savedRestaurantPhotoUrl = rest['photo_url'];
     }
   }
 
@@ -58,83 +71,100 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   }
 
   Future<void> _pickAvatar() async {
+    if (_isSaving) return;
     try {
-      final XFile? image = await _picker.pickImage(source: ImageSource.gallery, maxWidth: 800, maxHeight: 800);
+      final XFile? image = await _picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 800,
+        maxHeight: 800,
+        imageQuality: 85,
+      );
       if (image == null) return;
 
       final bytes = await image.readAsBytes();
-      if (!mounted) return;
-      final auth = Provider.of<AuthProvider>(context, listen: false);
-      final uploadedUrl = await auth.uploadAvatar(bytes, image.name);
-      if (uploadedUrl != null) {
-        setState(() {
-          _avatarUrl = uploadedUrl;
-        });
+      final err = ApiService.validateImageBytes(bytes);
+      if (err != null) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Profile photo uploaded successfully')),
+            SnackBar(content: Text(err), backgroundColor: Colors.red),
           );
         }
+        return;
+      }
+
+      if (mounted) {
+        setState(() {
+          _pendingAvatarBytes = bytes;
+          _pendingAvatarFilename = image.name;
+          _removeAvatarRequested = false;
+        });
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Photo upload failed: $e'), backgroundColor: Colors.red),
+          SnackBar(content: Text('Could not select photo: ${e.toString().replaceAll("Exception: ", "")}'), backgroundColor: Colors.red),
         );
       }
     }
+  }
+
+  void _clearAvatarSelection() {
+    setState(() {
+      _pendingAvatarBytes = null;
+      _pendingAvatarFilename = null;
+      _removeAvatarRequested = _savedAvatarUrl != null && _savedAvatarUrl!.isNotEmpty;
+    });
   }
 
   Future<void> _pickRestaurantPhoto() async {
+    if (_isSaving) return;
     try {
-      final XFile? image = await _picker.pickImage(source: ImageSource.gallery, maxWidth: 1200, maxHeight: 800);
+      final XFile? image = await _picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1200,
+        maxHeight: 1200,
+        imageQuality: 85,
+      );
       if (image == null) return;
 
       final bytes = await image.readAsBytes();
-      if (!mounted) return;
-      final owner = Provider.of<OwnerProvider>(context, listen: false);
-      final uploadedUrl = await owner.uploadRestaurantPhoto(bytes, image.name);
-      if (uploadedUrl != null) {
-        setState(() {
-          _restaurantPhotoUrl = uploadedUrl;
-        });
+      final err = ApiService.validateImageBytes(bytes);
+      if (err != null) {
         if (mounted) {
           ScaffoldMessenger.of(context).showSnackBar(
-            const SnackBar(content: Text('Restaurant photo updated successfully')),
+            SnackBar(content: Text(err), backgroundColor: Colors.red),
           );
         }
+        return;
+      }
+
+      if (mounted) {
+        setState(() {
+          _pendingRestaurantPhotoBytes = bytes;
+          _pendingRestaurantPhotoFilename = image.name;
+          _removeRestaurantPhotoRequested = false;
+        });
       }
     } catch (e) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Photo upload failed: $e'), backgroundColor: Colors.red),
+          SnackBar(content: Text('Could not select photo: ${e.toString().replaceAll("Exception: ", "")}'), backgroundColor: Colors.red),
         );
       }
     }
   }
 
-  Future<void> _deleteRestaurantPhoto() async {
-    try {
-      final owner = Provider.of<OwnerProvider>(context, listen: false);
-      await owner.deleteRestaurantPhoto();
-      setState(() {
-        _restaurantPhotoUrl = null;
-      });
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(content: Text('Restaurant photo removed')),
-        );
-      }
-    } catch (e) {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('Failed: $e'), backgroundColor: Colors.red),
-        );
-      }
-    }
+  void _clearRestaurantPhotoSelection() {
+    setState(() {
+      _pendingRestaurantPhotoBytes = null;
+      _pendingRestaurantPhotoFilename = null;
+      _removeRestaurantPhotoRequested =
+          _savedRestaurantPhotoUrl != null && _savedRestaurantPhotoUrl!.isNotEmpty;
+    });
   }
 
   Future<void> _saveProfile() async {
+    if (_isSaving) return;
     if (!_formKey.currentState!.validate()) return;
 
     setState(() => _isSaving = true);
@@ -142,14 +172,28 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     final owner = Provider.of<OwnerProvider>(context, listen: false);
 
     try {
-      // 1. Update user profile
+      // 1. Handle authenticated profile avatar upload or removal
+      if (_pendingAvatarBytes != null) {
+        final uploadedUrl = await auth.uploadProfileAvatar(
+          _pendingAvatarBytes!,
+          _pendingAvatarFilename ?? 'avatar.jpg',
+        );
+        _savedAvatarUrl = uploadedUrl;
+        _pendingAvatarBytes = null;
+        _pendingAvatarFilename = null;
+      } else if (_removeAvatarRequested) {
+        await auth.deleteProfileAvatar();
+        _savedAvatarUrl = null;
+        _removeAvatarRequested = false;
+      }
+
+      // 2. Update user profile details (name, language)
       await auth.updateUserProfile(
         name: _nameController.text.trim(),
         preferredLanguage: _selectedLanguage,
-        avatarUrl: _avatarUrl,
       );
 
-      // 2. If owner, update restaurant profile & UPI ID
+      // 3. If owner, update restaurant profile, UPI ID, and restaurant photo
       if (auth.role == 'owner') {
         final upiVal = _upiIdController.text.trim();
         await owner.updateRestaurantProfile(
@@ -158,6 +202,22 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
           contactPhone: _contactPhoneController.text.trim(),
           upiId: upiVal.isNotEmpty ? upiVal : null,
         );
+
+        if (_pendingRestaurantPhotoBytes != null) {
+          final uploadedRestUrl = await owner.uploadRestaurantPhoto(
+            _pendingRestaurantPhotoBytes!,
+            _pendingRestaurantPhotoFilename ?? 'restaurant_photo.jpg',
+          );
+          _savedRestaurantPhotoUrl = uploadedRestUrl;
+          _pendingRestaurantPhotoBytes = null;
+          _pendingRestaurantPhotoFilename = null;
+        } else if (_removeRestaurantPhotoRequested) {
+          await owner.deleteRestaurantPhoto();
+          _savedRestaurantPhotoUrl = null;
+          _removeRestaurantPhotoRequested = false;
+        }
+
+        auth.updateRestaurantLocally(owner.restaurant);
       }
 
       if (mounted) {
@@ -167,7 +227,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             backgroundColor: Colors.green,
           ),
         );
-        Navigator.pop(context);
+        Navigator.pop(context, true);
       }
     } catch (e) {
       if (mounted) {
@@ -183,10 +243,43 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     }
   }
 
+  Widget _buildUserAvatarPreview(String displayName) {
+    if (_pendingAvatarBytes != null) {
+      return CircleAvatar(
+        radius: 45,
+        backgroundImage: MemoryImage(_pendingAvatarBytes!),
+      );
+    }
+    return InitialsAvatar(
+      name: displayName,
+      imageUrl: _removeAvatarRequested ? null : _savedAvatarUrl,
+      radius: 45,
+    );
+  }
+
+  Widget _buildRestaurantPhotoPreview(String restName) {
+    if (_pendingRestaurantPhotoBytes != null) {
+      return CircleAvatar(
+        radius: 30,
+        backgroundImage: MemoryImage(_pendingRestaurantPhotoBytes!),
+      );
+    }
+    return InitialsAvatar(
+      name: restName,
+      imageUrl: _removeRestaurantPhotoRequested ? null : _savedRestaurantPhotoUrl,
+      radius: 30,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final auth = Provider.of<AuthProvider>(context);
     final isOwner = auth.role == 'owner';
+    final displayName = _nameController.text.isNotEmpty ? _nameController.text : (auth.user?['name'] ?? '');
+    final hasAnyUserAvatar = _pendingAvatarBytes != null ||
+        (!_removeAvatarRequested && _savedAvatarUrl != null && _savedAvatarUrl!.isNotEmpty);
+    final hasAnyRestPhoto = _pendingRestaurantPhotoBytes != null ||
+        (!_removeRestaurantPhotoRequested && _savedRestaurantPhotoUrl != null && _savedRestaurantPhotoUrl!.isNotEmpty);
 
     return Scaffold(
       appBar: AppBar(
@@ -197,15 +290,11 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
-            // User Avatar section
+            // Personal User Avatar section
             Center(
               child: Stack(
                 children: [
-                  InitialsAvatar(
-                    name: _nameController.text.isNotEmpty ? _nameController.text : auth.user?['name'],
-                    imageUrl: _avatarUrl,
-                    radius: 45,
-                  ),
+                  _buildUserAvatarPreview(displayName),
                   Positioned(
                     bottom: 0,
                     right: 0,
@@ -215,7 +304,8 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                       child: IconButton(
                         padding: EdgeInsets.zero,
                         icon: const Icon(Icons.camera_alt, size: 18, color: Colors.white),
-                        onPressed: _pickAvatar,
+                        tooltip: 'Change Profile Photo',
+                        onPressed: _isSaving ? null : _pickAvatar,
                       ),
                     ),
                   ),
@@ -224,12 +314,27 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
             ),
             const SizedBox(height: 8),
             Center(
-              child: Text(
-                'Role: ${(auth.role ?? 'User').toUpperCase()}',
-                style: TextStyle(color: Colors.grey.shade600, fontSize: 13, fontWeight: FontWeight.w600),
+              child: Column(
+                children: [
+                  Text(
+                    'Role: ${(auth.role ?? 'User').toUpperCase()}',
+                    style: TextStyle(color: Colors.grey.shade600, fontSize: 13, fontWeight: FontWeight.w600),
+                  ),
+                  if (_pendingAvatarBytes != null)
+                    Text(
+                      'New photo preview (tap Save Changes to apply)',
+                      style: TextStyle(color: AppTheme.primaryOrange, fontSize: 12, fontWeight: FontWeight.w500),
+                    ),
+                  if (hasAnyUserAvatar)
+                    TextButton.icon(
+                      onPressed: _isSaving ? null : _clearAvatarSelection,
+                      icon: const Icon(Icons.delete_outline, size: 16, color: Colors.red),
+                      label: const Text('Remove Profile Photo', style: TextStyle(color: Colors.red, fontSize: 12)),
+                    ),
+                ],
               ),
             ),
-            const SizedBox(height: 20),
+            const SizedBox(height: 16),
 
             // Name field
             TextFormField(
@@ -283,18 +388,16 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
               ),
               const SizedBox(height: 16),
 
-              // Restaurant Photo
+              // Restaurant Photo (distinct from Owner's personal avatar)
               Card(
                 child: Padding(
                   padding: const EdgeInsets.all(12),
                   child: Row(
                     children: [
-                      InitialsAvatar(
-                        name: _restaurantNameController.text.isNotEmpty
+                      _buildRestaurantPhotoPreview(
+                        _restaurantNameController.text.isNotEmpty
                             ? _restaurantNameController.text
                             : 'Restaurant',
-                        imageUrl: _restaurantPhotoUrl,
-                        radius: 30,
                       ),
                       const SizedBox(width: 14),
                       Expanded(
@@ -303,7 +406,13 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                           children: [
                             const Text('Restaurant Banner/Photo', style: TextStyle(fontWeight: FontWeight.bold)),
                             Text(
-                              _restaurantPhotoUrl != null ? 'Custom photo set' : 'Using initials fallback',
+                              _pendingRestaurantPhotoBytes != null
+                                  ? 'New photo preview (save to apply)'
+                                  : (_removeRestaurantPhotoRequested
+                                      ? 'Will reset to initials fallback'
+                                      : (_savedRestaurantPhotoUrl != null && _savedRestaurantPhotoUrl!.isNotEmpty
+                                          ? 'Custom photo set'
+                                          : 'Using initials fallback')),
                               style: TextStyle(fontSize: 12, color: Colors.grey.shade600),
                             ),
                           ],
@@ -311,14 +420,14 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                       ),
                       IconButton(
                         icon: const Icon(Icons.photo_camera, color: AppTheme.primaryOrange),
-                        tooltip: 'Upload Restaurant Photo',
-                        onPressed: _pickRestaurantPhoto,
+                        tooltip: 'Choose Restaurant Photo',
+                        onPressed: _isSaving ? null : _pickRestaurantPhoto,
                       ),
-                      if (_restaurantPhotoUrl != null)
+                      if (hasAnyRestPhoto)
                         IconButton(
                           icon: const Icon(Icons.delete, color: Colors.red),
-                          tooltip: 'Remove Photo',
-                          onPressed: _deleteRestaurantPhoto,
+                          tooltip: 'Remove Restaurant Photo',
+                          onPressed: _isSaving ? null : _clearRestaurantPhotoSelection,
                         ),
                     ],
                   ),

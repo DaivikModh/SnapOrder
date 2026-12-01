@@ -628,8 +628,12 @@ class OwnerProvider extends ChangeNotifier {
   Future<String?> uploadRestaurantPhoto(List<int> bytes, String filename) async {
     final res = await ApiService.uploadFile(ApiConstants.ownerRestaurantPhoto, 'photo', bytes, filename);
     if (res['success'] == true) {
+      if (res['restaurant'] is Map<String, dynamic>) {
+        _restaurant = res['restaurant'];
+        notifyListeners();
+      }
       await loadRestaurantProfile();
-      return res['photo_url'];
+      return res['photo_url'] as String?;
     }
     throw Exception(res['message'] ?? 'Failed to upload photo');
   }
@@ -637,6 +641,10 @@ class OwnerProvider extends ChangeNotifier {
   Future<void> deleteRestaurantPhoto() async {
     final res = await ApiService.delete(ApiConstants.ownerRestaurantPhoto);
     if (res['success'] == true) {
+      if (res['restaurant'] is Map<String, dynamic>) {
+        _restaurant = res['restaurant'];
+        notifyListeners();
+      }
       await loadRestaurantProfile();
     } else {
       throw Exception(res['message'] ?? 'Failed to delete photo');
@@ -708,16 +716,23 @@ class OwnerProvider extends ChangeNotifier {
   }
 
   // --- Delivered & Pending ---
-  Future<void> deliverPendingOrder(dynamic orderId) async {
+  Future<Map<String, dynamic>> deliverPendingOrder(dynamic orderId, {String? idempotencyKey}) async {
     final id = _toInt(orderId);
     _isLoading = true;
     notifyListeners();
     try {
-      final res = await ApiService.post('${ApiConstants.ownerOrders}/$id/deliver-pending', {});
+      final res = await ApiService.post(
+        '${ApiConstants.ownerOrders}/$id/deliver-pending',
+        {},
+        extraHeaders: idempotencyKey != null ? {'Idempotency-Key': idempotencyKey} : null,
+      );
       if (res['success'] == true) {
-        await loadOrders();
-        await loadCustomers();
-        await loadDailyReports();
+        await Future.wait([
+          loadOrders(),
+          loadCustomers(),
+          loadDailyReports(),
+        ]);
+        return res;
       } else {
         throw Exception(res['message'] ?? 'Failed to mark order as delivered & pending');
       }

@@ -16,6 +16,7 @@ class OwnerOrdersScreen extends StatefulWidget {
 
 class _OwnerOrdersScreenState extends State<OwnerOrdersScreen> with SingleTickerProviderStateMixin {
   late TabController _tabController;
+  dynamic _submittingOrderId;
 
   @override
   void initState() {
@@ -378,99 +379,144 @@ class _OwnerOrdersScreenState extends State<OwnerOrdersScreen> with SingleTicker
 
                   if (isPending) ...[
                     const SizedBox(height: 14),
-                    Wrap(
-                      spacing: 8,
-                      runSpacing: 8,
-                      children: [
-                        // 1. Delivered & Paid action
-                        if (isCod)
-                          ElevatedButton.icon(
-                            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.accentGreen),
-                            onPressed: () async {
-                              LoadingDialog.show(context, message: 'Updating order status...');
-                              try {
-                                await owner.deliverCodOrder(order['id']);
-                                if (context.mounted) {
-                                  LoadingDialog.hide(context);
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    const SnackBar(content: Text('Order marked Delivered & Paid!')),
-                                  );
-                                }
-                              } catch (e) {
-                                if (context.mounted) {
-                                  LoadingDialog.hide(context);
-                                  ScaffoldMessenger.of(context).showSnackBar(
-                                    SnackBar(content: Text('Error: ${e.toString().replaceAll("Exception: ", "")}')),
-                                  );
-                                }
-                              }
-                            },
-                            icon: const Icon(Icons.check, size: 16),
-                            label: const Text(
-                              'Delivered & Paid',
-                              style: TextStyle(fontSize: 12),
+                    Builder(
+                      builder: (context) {
+                        final isSubmittingThis = _submittingOrderId == order['id'];
+                        return Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            // 1. Delivered & Paid action
+                            if (isCod)
+                              ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(backgroundColor: AppTheme.accentGreen),
+                                onPressed: isSubmittingThis
+                                    ? null
+                                    : () async {
+                                        setState(() => _submittingOrderId = order['id']);
+                                        LoadingDialog.show(context, message: 'Updating order status...');
+                                        try {
+                                          await owner.deliverCodOrder(order['id']);
+                                          if (context.mounted) {
+                                            LoadingDialog.hide(context);
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              const SnackBar(content: Text('Order marked Delivered & Paid!')),
+                                            );
+                                          }
+                                        } catch (e) {
+                                          if (context.mounted) {
+                                            LoadingDialog.hide(context);
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              SnackBar(
+                                                content: Text('Error: ${e.toString().replaceAll("Exception: ", "")}'),
+                                                backgroundColor: Colors.red,
+                                              ),
+                                            );
+                                          }
+                                        } finally {
+                                          if (mounted) setState(() => _submittingOrderId = null);
+                                        }
+                                      },
+                                icon: isSubmittingThis
+                                    ? const SizedBox(
+                                        width: 14,
+                                        height: 14,
+                                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                      )
+                                    : const Icon(Icons.check, size: 16),
+                                label: const Text(
+                                  'Delivered & Paid',
+                                  style: TextStyle(fontSize: 12),
+                                ),
+                              )
+                            else if (isUpi)
+                              ElevatedButton.icon(
+                                style: ElevatedButton.styleFrom(backgroundColor: AppTheme.accentGreen),
+                                onPressed: (isUpiVerified && !isSubmittingThis)
+                                    ? () async {
+                                        setState(() => _submittingOrderId = order['id']);
+                                        LoadingDialog.show(context, message: 'Marking delivered...');
+                                        try {
+                                          await owner.deliverOnlineOrder(order['id']);
+                                          if (context.mounted) {
+                                            LoadingDialog.hide(context);
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              const SnackBar(content: Text('Order marked Delivered & Paid!')),
+                                            );
+                                          }
+                                        } catch (e) {
+                                          if (context.mounted) {
+                                            LoadingDialog.hide(context);
+                                            ScaffoldMessenger.of(context).showSnackBar(
+                                              SnackBar(
+                                                content: Text('Error: ${e.toString().replaceAll("Exception: ", "")}'),
+                                                backgroundColor: Colors.red,
+                                              ),
+                                            );
+                                          }
+                                        } finally {
+                                          if (mounted) setState(() => _submittingOrderId = null);
+                                        }
+                                      }
+                                    : null,
+                                icon: isSubmittingThis
+                                    ? const SizedBox(
+                                        width: 14,
+                                        height: 14,
+                                        child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                      )
+                                    : const Icon(Icons.delivery_dining, size: 16),
+                                label: const Text('Delivered & Paid', style: TextStyle(fontSize: 12)),
+                              ),
+
+                            // 2. Delivered & Pending action
+                            ElevatedButton.icon(
+                              style: ElevatedButton.styleFrom(backgroundColor: Colors.amber.shade800),
+                              onPressed: isSubmittingThis
+                                  ? null
+                                  : () async {
+                                      setState(() => _submittingOrderId = order['id']);
+                                      LoadingDialog.show(context, message: 'Marking delivered & pending...');
+                                      try {
+                                        await owner.deliverPendingOrder(order['id']);
+                                        if (context.mounted) {
+                                          LoadingDialog.hide(context);
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            const SnackBar(content: Text('Order marked Delivered & Pending. Balance recorded.')),
+                                          );
+                                        }
+                                      } catch (e) {
+                                        if (context.mounted) {
+                                          LoadingDialog.hide(context);
+                                          ScaffoldMessenger.of(context).showSnackBar(
+                                            SnackBar(
+                                              content: Text('Error: ${e.toString().replaceAll("Exception: ", "")}'),
+                                              backgroundColor: Colors.red,
+                                            ),
+                                          );
+                                        }
+                                      } finally {
+                                        if (mounted) setState(() => _submittingOrderId = null);
+                                      }
+                                    },
+                              icon: isSubmittingThis
+                                  ? const SizedBox(
+                                      width: 14,
+                                      height: 14,
+                                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                    )
+                                  : const Icon(Icons.pending_actions, size: 16),
+                              label: const Text('Delivered & Pending', style: TextStyle(fontSize: 12)),
                             ),
-                          )
-                        else if (isUpi)
-                          ElevatedButton.icon(
-                            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.accentGreen),
-                            onPressed: isUpiVerified
-                                ? () async {
-                                    LoadingDialog.show(context, message: 'Marking delivered...');
-                                    try {
-                                      await owner.deliverOnlineOrder(order['id']);
-                                      if (context.mounted) {
-                                        LoadingDialog.hide(context);
-                                        ScaffoldMessenger.of(context).showSnackBar(
-                                          const SnackBar(content: Text('Order marked Delivered & Paid!')),
-                                        );
-                                      }
-                                    } catch (e) {
-                                      if (context.mounted) {
-                                        LoadingDialog.hide(context);
-                                        ScaffoldMessenger.of(context).showSnackBar(
-                                          SnackBar(content: Text('Error: ${e.toString().replaceAll("Exception: ", "")}')),
-                                        );
-                                      }
-                                    }
-                                  }
-                                : null,
-                            icon: const Icon(Icons.delivery_dining, size: 16),
-                            label: const Text('Delivered & Paid', style: TextStyle(fontSize: 12)),
-                          ),
 
-                        // 2. Delivered & Pending action
-                        ElevatedButton.icon(
-                          style: ElevatedButton.styleFrom(backgroundColor: Colors.amber.shade800),
-                          onPressed: () async {
-                            LoadingDialog.show(context, message: 'Marking delivered & pending...');
-                            try {
-                              await owner.deliverPendingOrder(order['id']);
-                              if (context.mounted) {
-                                LoadingDialog.hide(context);
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  const SnackBar(content: Text('Order marked Delivered & Pending. Balance recorded.')),
-                                );
-                              }
-                            } catch (e) {
-                              if (context.mounted) {
-                                LoadingDialog.hide(context);
-                                ScaffoldMessenger.of(context).showSnackBar(
-                                  SnackBar(content: Text('Error: ${e.toString().replaceAll("Exception: ", "")}')),
-                                );
-                              }
-                            }
-                          },
-                          icon: const Icon(Icons.pending_actions, size: 16),
-                          label: const Text('Delivered & Pending', style: TextStyle(fontSize: 12)),
-                        ),
-
-                        OutlinedButton(
-                          style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
-                          onPressed: () => _showCancelDialog(context, order['id']),
-                          child: const Text('Cancel'),
-                        ),
-                      ],
+                            OutlinedButton(
+                              style: OutlinedButton.styleFrom(foregroundColor: Colors.red),
+                              onPressed: isSubmittingThis ? null : () => _showCancelDialog(context, order['id']),
+                              child: const Text('Cancel'),
+                            ),
+                          ],
+                        );
+                      },
                     ),
                   ],
                 ],

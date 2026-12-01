@@ -85,7 +85,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(auth.locale.languageCode, 'hi');
-      expect(find.text('स्नैपऑर्डर में आपका स्वागत है'), findsOneWidget);
+      expect(find.text('ड्रीम थाली में आपका स्वागत है'), findsOneWidget);
       expect(find.text('आगे बढ़ें'), findsOneWidget);
 
       // Tap Gujarati
@@ -93,7 +93,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(auth.locale.languageCode, 'gu');
-      expect(find.text('સ્નેપઓર્ડરમાં આપનું સ્વાગત છે'), findsOneWidget);
+      expect(find.text('ડ્રીમ થાળીમાં આપનું સ્વાગત છે'), findsOneWidget);
       expect(find.text('આગળ વધો'), findsOneWidget);
     });
 

@@ -2,6 +2,7 @@ const bcrypt = require("bcrypt");
 const jwt = require("jsonwebtoken");
 const db = require("../config/db");
 const NotificationService = require("../services/notificationService");
+const { safeUnlinkDiskPath, safeDeleteUploadIfUnreferenced } = require("../middlewares/upload");
 
 const JWT_SECRET = process.env.JWT_SECRET || "fallback_secret";
 
@@ -9,13 +10,22 @@ const generateToken = (userId, role) => {
   return jwt.sign({ userId, role }, JWT_SECRET, { expiresIn: "30d" });
 };
 
+function cleanupRequestFiles(req) {
+  if (req.file) safeUnlinkDiskPath(req.file.path);
+  if (req.files) {
+    const list = Array.isArray(req.files) ? req.files : Object.values(req.files).flat();
+    for (const f of list) {
+      safeUnlinkDiskPath(f.path);
+    }
+  }
+}
+
 const AuthController = {
   // Register Customer
   registerCustomer: async (req, res) => {
     const client = await db.getClient();
+    const { name, phone, password, preferred_language, restaurant_id, address_line, landmark, avatar_url } = req.body;
     try {
-      const { name, phone, password, preferred_language, restaurant_id, address_line, landmark, avatar_url } = req.body;
-
       if (!name || !phone || !password) {
         return res.status(400).json({
           success: false,
@@ -24,8 +34,9 @@ const AuthController = {
       }
 
       // Check existing phone
-      const existing = await client.query("SELECT id FROM users WHERE phone = $1", [phone]);
+      const existing = await client.query("SELECT id FROM users WHERE phone = $1", [phone.trim()]);
       if (existing.rowCount > 0) {
+        if (avatar_url) await safeDeleteUploadIfUnreferenced(db, avatar_url);
         return res.status(409).json({
           success: false,
           message: "An account with this phone number already exists",
@@ -40,7 +51,7 @@ const AuthController = {
       const userRes = await client.query(
         `INSERT INTO users (name, phone, password_hash, role, preferred_language, avatar_url)
          VALUES ($1, $2, $3, 'customer', $4, $5)
-         RETURNING id, name, phone, role, preferred_language, avatar_url`,
+         RETURNING id, name, phone, email, role, preferred_language, avatar_url`,
         [name.trim(), phone.trim(), passwordHash, lang, avatar_url ? avatar_url.trim() : null]
       );
       const user = userRes.rows[0];
@@ -85,6 +96,7 @@ const AuthController = {
       });
     } catch (error) {
       await client.query("ROLLBACK");
+      if (avatar_url) await safeDeleteUploadIfUnreferenced(db, avatar_url);
       console.error("Register customer error:", error);
       return res.status(500).json({ success: false, message: "Error registering customer account" });
     } finally {
@@ -95,42 +107,76 @@ const AuthController = {
   // Register Restaurant Owner (Pending admin approval)
   registerOwner: async (req, res) => {
     const client = await db.getClient();
-    try {
-      const {
-        name,
-        phone,
-        password,
-        preferred_language,
-        restaurant_name,
-        restaurant_address,
-        restaurant_phone,
-        upi_id,
-        upi_account_type,
-        avatar_url,
-        auto_upi_verification_enabled,
-      } = req.body;
+    const {
+      name,
+      phone,
+      password,
+      preferred_language,
+      restaurant_name,
+      restaurant_address,
+      restaurant_phone,
+      upi_id,
+      upi_account_type,
+      avatar_url,
+      photo_url,
+      auto_upi_verification_enabled,
+    } = req.body;
 
+    // Files uploaded via multipart/form-data (if any)
+    const uploadedAvatarFile = req.files?.avatar?.[0];
+    const uploadedRestaurantPhotoFile = req.files?.restaurant_photo?.[0];
+
+    const resolvedAvatarUrl = uploadedAvatarFile
+      ? `/uploads/avatars/${uploadedAvatarFile.filename}`
+      : avatar_url
+      ? avatar_url.trim()
+      : null;
+
+    const resolvedRestaurantPhotoUrl = uploadedRestaurantPhotoFile
+      ? `/uploads/restaurants/${uploadedRestaurantPhotoFile.filename}`
+      : photo_url
+      ? photo_url.trim()
+      : null;
+
+    try {
       if (!name || !phone || !password || !restaurant_name || !restaurant_phone) {
+        cleanupRequestFiles(req);
         return res.status(400).json({
           success: false,
           message: "Owner name, phone, password, restaurant name, and restaurant contact phone are required",
         });
       }
 
-      const existing = await client.query("SELECT id FROM users WHERE phone = $1", [phone]);
+      const existing = await client.query("SELECT id FROM users WHERE phone = $1", [phone.trim()]);
       if (existing.rowCount > 0) {
+        cleanupRequestFiles(req);
         return res.status(409).json({
           success: false,
           message: "An account with this phone number already exists",
         });
       }
 
-      if (upi_id && !["personal", "merchant"].includes(upi_account_type)) {
-        return res.status(400).json({
-          success: false,
-          message: "UPI account type must be either 'personal' or 'merchant'",
-        });
+      const trimmedUpi = upi_id ? upi_id.trim() : null;
+      if (trimmedUpi) {
+        const vpaRegex = /^[\w.\-]+@[\w.\-]+$/;
+        if (!vpaRegex.test(trimmedUpi)) {
+          cleanupRequestFiles(req);
+          return res.status(400).json({
+            success: false,
+            message: "Invalid UPI ID format (e.g., username@bank)",
+          });
+        }
+        if (!["personal", "merchant"].includes(upi_account_type)) {
+          cleanupRequestFiles(req);
+          return res.status(400).json({
+            success: false,
+            message: "UPI account type must be either 'personal' or 'merchant'",
+          });
+        }
       }
+
+      const autoUpiEnabled =
+        auto_upi_verification_enabled === true || auto_upi_verification_enabled === "true";
 
       await client.query("BEGIN");
 
@@ -140,24 +186,25 @@ const AuthController = {
       const userRes = await client.query(
         `INSERT INTO users (name, phone, password_hash, role, preferred_language, avatar_url)
          VALUES ($1, $2, $3, 'owner', $4, $5)
-         RETURNING id, name, phone, role, preferred_language, avatar_url`,
-        [name.trim(), phone.trim(), passwordHash, lang, avatar_url ? avatar_url.trim() : null]
+         RETURNING id, name, phone, email, role, preferred_language, avatar_url`,
+        [name.trim(), phone.trim(), passwordHash, lang, resolvedAvatarUrl]
       );
       const user = userRes.rows[0];
 
       const restRes = await client.query(
         `INSERT INTO restaurants 
-          (owner_id, name, address, contact_phone, approval_status, upi_id, upi_account_type, upi_verification_status, auto_upi_verification_enabled)
-         VALUES ($1, $2, $3, $4, 'pending', $5, $6, 'pending', $7)
+          (owner_id, name, address, contact_phone, photo_url, approval_status, upi_id, upi_account_type, upi_verification_status, auto_upi_verification_enabled)
+         VALUES ($1, $2, $3, $4, $5, 'pending', $6, $7, 'pending', $8)
          RETURNING *`,
         [
           user.id,
           restaurant_name.trim(),
           restaurant_address ? restaurant_address.trim() : null,
           restaurant_phone.trim(),
-          upi_id ? upi_id.trim() : null,
-          upi_account_type || null,
-          Boolean(auto_upi_verification_enabled),
+          resolvedRestaurantPhotoUrl,
+          trimmedUpi,
+          trimmedUpi ? upi_account_type : null,
+          autoUpiEnabled,
         ]
       );
       const restaurant = restRes.rows[0];
@@ -185,6 +232,7 @@ const AuthController = {
       });
     } catch (error) {
       await client.query("ROLLBACK");
+      cleanupRequestFiles(req);
       console.error("Register owner error:", error);
       return res.status(500).json({ success: false, message: "Error registering restaurant owner" });
     } finally {
@@ -244,7 +292,7 @@ const AuthController = {
         restaurant = staffRes.rowCount > 0 ? staffRes.rows[0] : null;
       } else if (user.role === "customer") {
         const custRes = await db.query(
-          `SELECT cp.*, r.name as restaurant_name, r.approval_status as restaurant_status, r.contact_phone as restaurant_phone, r.upi_id as restaurant_upi
+          `SELECT cp.*, r.name as restaurant_name, r.approval_status as restaurant_status, r.contact_phone as restaurant_phone, r.upi_id as restaurant_upi, r.photo_url as restaurant_photo_url
            FROM customer_profiles cp
            LEFT JOIN restaurants r ON r.id = cp.restaurant_id
            WHERE cp.user_id = $1`,
@@ -289,7 +337,7 @@ const AuthController = {
         restaurant = staffRes.rowCount > 0 ? staffRes.rows[0] : null;
       } else if (user.role === "customer") {
         const custRes = await db.query(
-          `SELECT cp.*, r.name as restaurant_name, r.approval_status as restaurant_status, r.contact_phone as restaurant_phone, r.upi_id as restaurant_upi
+          `SELECT cp.*, r.name as restaurant_name, r.approval_status as restaurant_status, r.contact_phone as restaurant_phone, r.upi_id as restaurant_upi, r.photo_url as restaurant_photo_url
            FROM customer_profiles cp
            LEFT JOIN restaurants r ON r.id = cp.restaurant_id
            WHERE cp.user_id = $1`,
@@ -317,6 +365,65 @@ const AuthController = {
     }
   },
 
+  // Authenticated profile avatar upload (Customer, Owner, Staff, Admin)
+  uploadProfileAvatar: async (req, res) => {
+    if (!req.file) {
+      return res.status(400).json({ success: false, message: "No avatar image provided" });
+    }
+    const newAvatarUrl = `/uploads/avatars/${req.file.filename}`;
+    try {
+      const oldAvatarUrl = req.user.avatar_url;
+
+      const result = await db.query(
+        `UPDATE users SET avatar_url = $1, updated_at = NOW()
+         WHERE id = $2
+         RETURNING id, name, phone, email, role, preferred_language, avatar_url`,
+        [newAvatarUrl, req.user.id]
+      );
+
+      if (oldAvatarUrl && oldAvatarUrl !== newAvatarUrl) {
+        await safeDeleteUploadIfUnreferenced(db, oldAvatarUrl);
+      }
+
+      return res.json({
+        success: true,
+        message: "Profile photo updated successfully",
+        avatar_url: newAvatarUrl,
+        user: result.rows[0],
+      });
+    } catch (error) {
+      safeUnlinkDiskPath(req.file.path);
+      console.error("uploadProfileAvatar error:", error);
+      return res.status(500).json({ success: false, message: "Error uploading profile photo" });
+    }
+  },
+
+  // Authenticated profile avatar delete (restores initials fallback)
+  deleteProfileAvatar: async (req, res) => {
+    try {
+      const oldAvatarUrl = req.user.avatar_url;
+      const result = await db.query(
+        `UPDATE users SET avatar_url = NULL, updated_at = NOW()
+         WHERE id = $1
+         RETURNING id, name, phone, email, role, preferred_language, avatar_url`,
+        [req.user.id]
+      );
+
+      if (oldAvatarUrl) {
+        await safeDeleteUploadIfUnreferenced(db, oldAvatarUrl);
+      }
+
+      return res.json({
+        success: true,
+        message: "Profile photo removed",
+        user: result.rows[0],
+      });
+    } catch (error) {
+      console.error("deleteProfileAvatar error:", error);
+      return res.status(500).json({ success: false, message: "Error removing profile photo" });
+    }
+  },
+
   // Update profile
   updateProfile: async (req, res) => {
     try {
@@ -324,8 +431,12 @@ const AuthController = {
       const updates = [];
       const values = [];
       let idx = 1;
+      const oldAvatarUrl = req.user.avatar_url;
 
-      if (name) {
+      if (name !== undefined) {
+        if (!name || !name.trim()) {
+          return res.status(400).json({ success: false, message: "Name cannot be empty" });
+        }
         updates.push(`name = $${idx++}`);
         values.push(name.trim());
       }
@@ -345,8 +456,12 @@ const AuthController = {
       updates.push(`updated_at = NOW()`);
       values.push(req.user.id);
 
-      const q = `UPDATE users SET ${updates.join(", ")} WHERE id = $${idx} RETURNING id, name, phone, role, preferred_language, avatar_url`;
+      const q = `UPDATE users SET ${updates.join(", ")} WHERE id = $${idx} RETURNING id, name, phone, email, role, preferred_language, avatar_url`;
       const result = await db.query(q, values);
+
+      if (avatar_url !== undefined && oldAvatarUrl && oldAvatarUrl !== result.rows[0].avatar_url) {
+        await safeDeleteUploadIfUnreferenced(db, oldAvatarUrl);
+      }
 
       return res.json({
         success: true,

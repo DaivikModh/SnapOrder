@@ -1,7 +1,9 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import '../../core/localization/app_localizations.dart';
+import '../../core/services/api_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/auth_provider.dart';
 import '../../widgets/profile_avatar_picker.dart';
@@ -25,7 +27,12 @@ class _RegisterOwnerScreenState extends State<RegisterOwnerScreen> {
   String _upiAccountType = 'merchant';
   bool _autoUpiVerification = false;
   final _formKey = GlobalKey<FormState>();
+
   Uint8List? _avatarBytes;
+  String? _avatarFilename;
+  Uint8List? _restaurantPhotoBytes;
+  String? _restaurantPhotoFilename;
+  bool _isSubmitting = false;
 
   @override
   void dispose() {
@@ -39,16 +46,54 @@ class _RegisterOwnerScreenState extends State<RegisterOwnerScreen> {
     super.dispose();
   }
 
-  void _handleRegister() async {
+  Future<void> _pickRestaurantPhoto() async {
+    try {
+      final picker = ImagePicker();
+      final XFile? file = await picker.pickImage(
+        source: ImageSource.gallery,
+        maxWidth: 1200,
+        maxHeight: 1200,
+        imageQuality: 85,
+      );
+      if (file == null) return;
+
+      final bytes = await file.readAsBytes();
+      final err = ApiService.validateImageBytes(bytes);
+      if (err != null) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(content: Text(err), backgroundColor: Colors.red.shade700),
+          );
+        }
+        return;
+      }
+
+      if (mounted) {
+        setState(() {
+          _restaurantPhotoBytes = bytes;
+          _restaurantPhotoFilename = file.name;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Could not select restaurant photo: ${e.toString().replaceAll("Exception: ", "")}'),
+            backgroundColor: Colors.red.shade700,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _handleRegister() async {
+    if (_isSubmitting) return;
     if (!_formKey.currentState!.validate()) return;
+
+    setState(() => _isSubmitting = true);
     final auth = Provider.of<AuthProvider>(context, listen: false);
 
     try {
-      String? avatarUrl;
-      if (_avatarBytes != null) {
-        avatarUrl = await auth.uploadAvatar(_avatarBytes!, 'owner_avatar.png');
-      }
-
       await auth.registerOwner(
         name: _nameController.text.trim(),
         phone: _phoneController.text.trim(),
@@ -59,7 +104,10 @@ class _RegisterOwnerScreenState extends State<RegisterOwnerScreen> {
         upiId: _upiIdController.text.trim().isNotEmpty ? _upiIdController.text.trim() : null,
         upiAccountType: _upiIdController.text.trim().isNotEmpty ? _upiAccountType : null,
         autoUpiVerificationEnabled: _autoUpiVerification,
-        avatarUrl: avatarUrl,
+        avatarBytes: _avatarBytes,
+        avatarFilename: _avatarFilename,
+        restaurantPhotoBytes: _restaurantPhotoBytes,
+        restaurantPhotoFilename: _restaurantPhotoFilename,
       );
       if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(
@@ -74,6 +122,10 @@ class _RegisterOwnerScreenState extends State<RegisterOwnerScreen> {
           backgroundColor: Colors.red.shade700,
         ),
       );
+    } finally {
+      if (mounted) {
+        setState(() => _isSubmitting = false);
+      }
     }
   }
 
@@ -81,6 +133,7 @@ class _RegisterOwnerScreenState extends State<RegisterOwnerScreen> {
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
     final auth = Provider.of<AuthProvider>(context);
+    final busy = _isSubmitting || auth.isLoading;
 
     return Scaffold(
       appBar: AppBar(
@@ -128,14 +181,23 @@ class _RegisterOwnerScreenState extends State<RegisterOwnerScreen> {
                 ProfileAvatarPicker(
                   imageBytes: _avatarBytes,
                   onImageSelected: (bytes) => setState(() => _avatarBytes = bytes),
-                  onClear: () => setState(() => _avatarBytes = null),
+                  onFilePicked: (bytes, filename) {
+                    setState(() {
+                      _avatarBytes = bytes;
+                      _avatarFilename = filename;
+                    });
+                  },
+                  onClear: () => setState(() {
+                    _avatarBytes = null;
+                    _avatarFilename = null;
+                  }),
                 ),
                 const SizedBox(height: 16),
                 TextFormField(
                   controller: _nameController,
-                  decoration: InputDecoration(
+                  decoration: const InputDecoration(
                     labelText: 'Owner Full Name',
-                    prefixIcon: const Icon(Icons.person_outline),
+                    prefixIcon: Icon(Icons.person_outline),
                   ),
                   validator: (v) =>
                       (v == null || v.trim().isEmpty) ? 'Please enter owner name' : null,
@@ -144,9 +206,9 @@ class _RegisterOwnerScreenState extends State<RegisterOwnerScreen> {
                 TextFormField(
                   controller: _phoneController,
                   keyboardType: TextInputType.phone,
-                  decoration: InputDecoration(
+                  decoration: const InputDecoration(
                     labelText: 'Owner Login Phone',
-                    prefixIcon: const Icon(Icons.phone_android_outlined),
+                    prefixIcon: Icon(Icons.phone_android_outlined),
                   ),
                   validator: (v) =>
                       (v == null || v.trim().isEmpty) ? 'Please enter phone number' : null,
@@ -168,6 +230,97 @@ class _RegisterOwnerScreenState extends State<RegisterOwnerScreen> {
                   style: TextStyle(fontSize: 16, fontWeight: FontWeight.bold, color: AppTheme.textDark),
                 ),
                 const SizedBox(height: 12),
+
+                // Restaurant Photo Field (Change 10)
+                Card(
+                  elevation: 0,
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(12),
+                    side: BorderSide(color: Colors.grey.shade300),
+                  ),
+                  child: Padding(
+                    padding: const EdgeInsets.all(14),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          l10n.translate('restaurant_photo_optional'),
+                          style: const TextStyle(fontSize: 14, fontWeight: FontWeight.w600),
+                        ),
+                        const SizedBox(height: 10),
+                        Row(
+                          children: [
+                            ClipRRect(
+                              borderRadius: BorderRadius.circular(12),
+                              child: Container(
+                                width: 72,
+                                height: 72,
+                                color: AppTheme.primaryOrange.withValues(alpha: 0.12),
+                                child: _restaurantPhotoBytes != null
+                                    ? Image.memory(
+                                        _restaurantPhotoBytes!,
+                                        fit: BoxFit.cover,
+                                      )
+                                    : const Icon(
+                                        Icons.storefront_rounded,
+                                        size: 36,
+                                        color: AppTheme.primaryOrange,
+                                      ),
+                              ),
+                            ),
+                            const SizedBox(width: 14),
+                            Expanded(
+                              child: Column(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Text(
+                                    _restaurantPhotoBytes != null
+                                        ? (_restaurantPhotoFilename ?? 'Selected photo')
+                                        : 'Shown to customers as your kitchen display image',
+                                    maxLines: 2,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(fontSize: 12, color: Colors.grey.shade700),
+                                  ),
+                                  const SizedBox(height: 8),
+                                  Wrap(
+                                    spacing: 8,
+                                    runSpacing: 4,
+                                    children: [
+                                      OutlinedButton.icon(
+                                        onPressed: busy ? null : _pickRestaurantPhoto,
+                                        icon: const Icon(Icons.photo_library_outlined, size: 16),
+                                        label: Text(
+                                          _restaurantPhotoBytes != null ? 'Replace' : 'Choose Photo',
+                                          style: const TextStyle(fontSize: 12),
+                                        ),
+                                      ),
+                                      if (_restaurantPhotoBytes != null)
+                                        TextButton.icon(
+                                          onPressed: busy
+                                              ? null
+                                              : () => setState(() {
+                                                    _restaurantPhotoBytes = null;
+                                                    _restaurantPhotoFilename = null;
+                                                  }),
+                                          icon: const Icon(Icons.delete_outline, size: 16, color: Colors.red),
+                                          label: const Text(
+                                            'Remove',
+                                            style: TextStyle(fontSize: 12, color: Colors.red),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                const SizedBox(height: 14),
+
                 TextFormField(
                   controller: _restaurantNameController,
                   decoration: const InputDecoration(
@@ -210,6 +363,15 @@ class _RegisterOwnerScreenState extends State<RegisterOwnerScreen> {
                     labelText: 'UPI ID (e.g., business@okaxis)',
                     prefixIcon: Icon(Icons.qr_code_2_rounded),
                   ),
+                  validator: (v) {
+                    if (v != null && v.trim().isNotEmpty) {
+                      final vpaRegex = RegExp(r'^[\w.\-]+@[\w.\-]+$');
+                      if (!vpaRegex.hasMatch(v.trim())) {
+                        return 'Invalid UPI ID format (e.g., business@okaxis)';
+                      }
+                    }
+                    return null;
+                  },
                 ),
                 const SizedBox(height: 10),
                 Row(
@@ -258,8 +420,8 @@ class _RegisterOwnerScreenState extends State<RegisterOwnerScreen> {
                 ),
                 const SizedBox(height: 24),
                 ElevatedButton(
-                  onPressed: auth.isLoading ? null : _handleRegister,
-                  child: auth.isLoading
+                  onPressed: busy ? null : _handleRegister,
+                  child: busy
                       ? const SizedBox(
                           height: 20,
                           width: 20,
