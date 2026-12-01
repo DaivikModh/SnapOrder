@@ -61,9 +61,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                     return Card(
                       margin: const EdgeInsets.symmetric(vertical: 6),
                       child: ListTile(
-                        leading: CircleAvatar(
-                          backgroundColor: AppTheme.primaryOrange.withOpacity(0.15),
-                          child: const Icon(Icons.restaurant, color: AppTheme.primaryOrange),
+                        leading: InitialsAvatar(
+                          name: rest['name'] ?? 'Kitchen',
+                          imageUrl: rest['photo_url'] ?? rest['logo_url'],
+                          radius: 22,
                         ),
                         title: Text(rest['name'] ?? '', style: const TextStyle(fontWeight: FontWeight.bold)),
                         subtitle: Text(rest['address'] ?? ''),
@@ -246,10 +247,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
                     child: Row(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        CircleAvatar(
+                        InitialsAvatar(
+                          name: rest['name'] ?? 'Kitchen',
+                          imageUrl: rest['photo_url'] ?? rest['logo_url'],
                           radius: 22,
-                          backgroundColor: AppTheme.primaryOrange.withValues(alpha: 0.15),
-                          child: const Icon(Icons.restaurant, color: AppTheme.primaryOrange, size: 22),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
@@ -390,10 +391,10 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
       ),
       child: Row(
         children: [
-          CircleAvatar(
+          InitialsAvatar(
+            name: rest['name'] ?? 'Kitchen',
+            imageUrl: rest['photo_url'] ?? rest['logo_url'],
             radius: 24,
-            backgroundColor: AppTheme.primaryOrange,
-            child: const Icon(Icons.restaurant_rounded, color: Colors.white, size: 28),
           ),
           const SizedBox(width: 14),
           Expanded(

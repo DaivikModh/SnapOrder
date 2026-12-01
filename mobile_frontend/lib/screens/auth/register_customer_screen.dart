@@ -22,6 +22,7 @@ class _RegisterCustomerScreenState extends State<RegisterCustomerScreen> {
   final _landmarkController = TextEditingController();
   final _formKey = GlobalKey<FormState>();
   Uint8List? _avatarBytes;
+  String? _avatarFilename;
 
   @override
   void dispose() {
@@ -40,7 +41,10 @@ class _RegisterCustomerScreenState extends State<RegisterCustomerScreen> {
     try {
       String? avatarUrl;
       if (_avatarBytes != null) {
-        avatarUrl = await auth.uploadAvatar(_avatarBytes!, 'customer_avatar.png');
+        avatarUrl = await auth.uploadAvatar(
+          _avatarBytes!,
+          _avatarFilename ?? 'customer_avatar.png',
+        );
       }
 
       await auth.registerCustomer(
@@ -101,7 +105,14 @@ class _RegisterCustomerScreenState extends State<RegisterCustomerScreen> {
                 ProfileAvatarPicker(
                   imageBytes: _avatarBytes,
                   onImageSelected: (bytes) => setState(() => _avatarBytes = bytes),
-                  onClear: () => setState(() => _avatarBytes = null),
+                  onFilePicked: (bytes, filename) => setState(() {
+                    _avatarBytes = bytes;
+                    _avatarFilename = filename;
+                  }),
+                  onClear: () => setState(() {
+                    _avatarBytes = null;
+                    _avatarFilename = null;
+                  }),
                 ),
                 const SizedBox(height: 16),
                 TextFormField(

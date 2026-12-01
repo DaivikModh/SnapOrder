@@ -8,7 +8,7 @@ const {
   requireManagerOrAbove,
   requireRiderOrAbove,
 } = require("../middlewares/roles");
-const { dishUpload, avatarUpload } = require("../middlewares/upload");
+const { dishUpload, restaurantUpload, handleSingleImageUpload } = require("../middlewares/upload");
 
 router.use(authenticate, requireOwnerOrStaff);
 
@@ -17,12 +17,11 @@ router.get("/restaurant", OwnerController.getRestaurant);
 router.put("/restaurant", requireOwnerOnly, OwnerController.updateRestaurant);
 
 // Restaurant photo
-router.post("/restaurant/photo", requireOwnerOnly, (req, res) => {
-  avatarUpload.single("photo")(req, res, (err) => {
-    if (err) return res.status(400).json({ success: false, message: err.message });
-    OwnerController.uploadRestaurantPhoto(req, res);
-  });
-});
+router.post(
+  "/restaurant/photo",
+  requireOwnerOnly,
+  handleSingleImageUpload(restaurantUpload, "photo", OwnerController.uploadRestaurantPhoto)
+);
 router.delete("/restaurant/photo", requireOwnerOnly, OwnerController.deleteRestaurantPhoto);
 
 // Addon Categories (Manager or Owner)
@@ -42,14 +41,11 @@ router.post("/catalogue", requireManagerOrAbove, OwnerController.createFoodItem)
 router.put("/catalogue/:id", requireManagerOrAbove, OwnerController.updateFoodItem);
 router.delete("/catalogue/:id", requireManagerOrAbove, OwnerController.deleteFoodItem);
 router.patch("/catalogue/:id/visibility", requireManagerOrAbove, OwnerController.toggleFoodItemVisibility);
-router.post("/catalogue/:id/photo", requireManagerOrAbove, (req, res) => {
-  dishUpload.single("photo")(req, res, (err) => {
-    if (err) {
-      return res.status(400).json({ success: false, message: err.message });
-    }
-    OwnerController.uploadDishPhoto(req, res);
-  });
-});
+router.post(
+  "/catalogue/:id/photo",
+  requireManagerOrAbove,
+  handleSingleImageUpload(dishUpload, "photo", OwnerController.uploadDishPhoto)
+);
 router.delete("/catalogue/:id/photo", requireManagerOrAbove, OwnerController.deleteDishPhoto);
 
 // Thali Templates (Manager or Owner)

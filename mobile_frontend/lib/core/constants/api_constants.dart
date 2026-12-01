@@ -36,6 +36,7 @@ class ApiConstants {
   static const String registerOwner = '/auth/register-owner';
   static const String me = '/auth/me';
   static const String updateProfile = '/auth/profile';
+  static const String profileAvatar = '/auth/profile/avatar';
 
   // Admin endpoints
   static const String adminRestaurants = '/admin/restaurants';

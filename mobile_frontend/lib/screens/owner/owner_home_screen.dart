@@ -115,7 +115,7 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
                     children: [
                       InitialsAvatar(
                         name: rest['name'] ?? 'Kitchen',
-                        imageUrl: rest['photo_url'] ?? auth.user?['avatar_url'],
+                        imageUrl: rest['photo_url'] ?? rest['logo_url'],
                         radius: 28,
                       ),
                       const SizedBox(width: 14),
@@ -127,9 +127,23 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
                               rest['name'] ?? 'My Tiffin Kitchen',
                               style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold),
                             ),
-                            Text(
-                              'Owner: ${auth.user?['name'] ?? ''}',
-                              style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+                            const SizedBox(height: 4),
+                            Row(
+                              children: [
+                                InitialsAvatar(
+                                  name: auth.user?['name'] ?? 'Owner',
+                                  imageUrl: auth.user?['avatar_url'],
+                                  radius: 12,
+                                ),
+                                const SizedBox(width: 6),
+                                Expanded(
+                                  child: Text(
+                                    'Owner: ${auth.user?['name'] ?? ''}',
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(color: Colors.grey.shade700, fontSize: 13),
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                         ),

@@ -41,7 +41,7 @@ class _ManageCustomersScreenState extends State<ManageCustomersScreen> {
     }
   }
 
-  void _openCustomerDetails(dynamic customerId, String name, String phone) {
+  void _openCustomerDetails(dynamic customerId, String name, String phone, {String? avatarUrl}) {
     showModalBottomSheet(
       context: context,
       isScrollControlled: true,
@@ -52,6 +52,7 @@ class _ManageCustomersScreenState extends State<ManageCustomersScreen> {
         customerId: customerId,
         customerName: name,
         customerPhone: phone,
+        customerAvatarUrl: avatarUrl,
         onPaymentCollected: () => _loadData(_searchController.text),
       ),
     );
@@ -144,8 +145,8 @@ class _ManageCustomersScreenState extends State<ManageCustomersScreen> {
                               margin: const EdgeInsets.only(bottom: 10),
                               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
                               child: ListTile(
-                                onTap: () => _openCustomerDetails(c['id'], name, phone),
-                                leading: InitialsAvatar(name: name, radius: 24),
+                                onTap: () => _openCustomerDetails(c['id'], name, phone, avatarUrl: c['avatar_url']),
+                                leading: InitialsAvatar(name: name, imageUrl: c['avatar_url'], radius: 24),
                                 title: Text(name, style: const TextStyle(fontWeight: FontWeight.bold)),
                                 subtitle: Text('Phone: $phone'),
                                 trailing: Column(
@@ -182,12 +183,14 @@ class _CustomerDetailsSheet extends StatefulWidget {
   final dynamic customerId;
   final String customerName;
   final String customerPhone;
+  final String? customerAvatarUrl;
   final VoidCallback onPaymentCollected;
 
   const _CustomerDetailsSheet({
     required this.customerId,
     required this.customerName,
     required this.customerPhone,
+    this.customerAvatarUrl,
     required this.onPaymentCollected,
   });
 
@@ -338,7 +341,7 @@ class _CustomerDetailsSheetState extends State<_CustomerDetailsSheet> {
                 // Header
                 Row(
                   children: [
-                    InitialsAvatar(name: widget.customerName, radius: 26),
+                    InitialsAvatar(name: widget.customerName, imageUrl: widget.customerAvatarUrl, radius: 26),
                     const SizedBox(width: 14),
                     Expanded(
                       child: Column(
@@ -416,8 +419,10 @@ class _CustomerDetailsSheetState extends State<_CustomerDetailsSheet> {
                             final o = _orders[i];
                             final status = o['order_status'] ?? 'pending';
                             final total = double.tryParse('${o['total_amount'] ?? 0}') ?? 0;
+                            final paidAmt = double.tryParse('${o['amount_paid'] ?? 0}') ?? 0;
+                            final outstandingAmt = double.tryParse('${o['outstanding_amount'] ?? (total - paidAmt)}') ?? 0;
                             final paymentStatus = o['payment_status'] ?? 'pending';
-                            final isPaid = paymentStatus == 'paid';
+                            final isPaid = paymentStatus == 'paid' || (status == 'delivered' && outstandingAmt <= 0.009);
                             final isDelivered = status == 'delivered';
                             final dateStr = o['created_at'] != null
                                 ? DateFormat('dd MMM yyyy, hh:mm a').format(DateTime.parse(o['created_at']))
@@ -437,6 +442,11 @@ class _CustomerDetailsSheetState extends State<_CustomerDetailsSheet> {
                                   crossAxisAlignment: CrossAxisAlignment.start,
                                   children: [
                                     Text(dateStr, style: const TextStyle(fontSize: 12)),
+                                    if (isDelivered && !isPaid && paidAmt > 0)
+                                      Text(
+                                        'Paid: ₹${paidAmt.toStringAsFixed(2)} • Due: ₹${outstandingAmt.toStringAsFixed(2)}',
+                                        style: TextStyle(fontSize: 12, color: Colors.orange.shade900, fontWeight: FontWeight.w600),
+                                      ),
                                     const SizedBox(height: 4),
                                     Row(
                                       children: [

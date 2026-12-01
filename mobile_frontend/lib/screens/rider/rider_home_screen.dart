@@ -15,6 +15,7 @@ class RiderHomeScreen extends StatefulWidget {
 
 class _RiderHomeScreenState extends State<RiderHomeScreen> {
   String _selectedFilter = 'pending'; // 'pending' or 'delivered'
+  dynamic _submittingOrderId;
 
   @override
   void initState() {
@@ -259,19 +260,46 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
                                           // Delivered & Paid
                                           Expanded(
                                             child: ElevatedButton.icon(
-                                              icon: const Icon(Icons.check_circle, size: 16, color: Colors.white),
+                                              icon: _submittingOrderId == orderId
+                                                  ? const SizedBox(
+                                                      width: 14,
+                                                      height: 14,
+                                                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                                    )
+                                                  : const Icon(Icons.check_circle, size: 16, color: Colors.white),
                                               label: const Text('Delivered & Paid', style: TextStyle(fontSize: 12, color: Colors.white)),
                                               style: ElevatedButton.styleFrom(
                                                 backgroundColor: Colors.green.shade700,
                                                 padding: const EdgeInsets.symmetric(vertical: 10),
                                               ),
-                                              onPressed: () async {
-                                                if (isCod) {
-                                                  await owner.deliverCodOrder(orderId);
-                                                } else {
-                                                  await owner.deliverOnlineOrder(orderId);
-                                                }
-                                              },
+                                              onPressed: _submittingOrderId == orderId
+                                                  ? null
+                                                  : () async {
+                                                      setState(() => _submittingOrderId = orderId);
+                                                      try {
+                                                        if (isCod) {
+                                                          await owner.deliverCodOrder(orderId);
+                                                        } else {
+                                                          await owner.deliverOnlineOrder(orderId);
+                                                        }
+                                                        if (context.mounted) {
+                                                          ScaffoldMessenger.of(context).showSnackBar(
+                                                            const SnackBar(content: Text('Order marked Delivered & Paid!')),
+                                                          );
+                                                        }
+                                                      } catch (e) {
+                                                        if (context.mounted) {
+                                                          ScaffoldMessenger.of(context).showSnackBar(
+                                                            SnackBar(
+                                                              content: Text('Error: ${e.toString().replaceAll("Exception: ", "")}'),
+                                                              backgroundColor: Colors.red,
+                                                            ),
+                                                          );
+                                                        }
+                                                      } finally {
+                                                        if (mounted) setState(() => _submittingOrderId = null);
+                                                      }
+                                                    },
                                             ),
                                           ),
                                           const SizedBox(width: 8),
@@ -279,15 +307,42 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
                                           // Delivered & Pending
                                           Expanded(
                                             child: ElevatedButton.icon(
-                                              icon: const Icon(Icons.pending_actions, size: 16, color: Colors.white),
+                                              icon: _submittingOrderId == orderId
+                                                  ? const SizedBox(
+                                                      width: 14,
+                                                      height: 14,
+                                                      child: CircularProgressIndicator(strokeWidth: 2, color: Colors.white),
+                                                    )
+                                                  : const Icon(Icons.pending_actions, size: 16, color: Colors.white),
                                               label: const Text('Delivered & Pending', style: TextStyle(fontSize: 12, color: Colors.white)),
                                               style: ElevatedButton.styleFrom(
                                                 backgroundColor: Colors.amber.shade800,
                                                 padding: const EdgeInsets.symmetric(vertical: 10),
                                               ),
-                                              onPressed: () async {
-                                                await owner.deliverPendingOrder(orderId);
-                                              },
+                                              onPressed: _submittingOrderId == orderId
+                                                  ? null
+                                                  : () async {
+                                                      setState(() => _submittingOrderId = orderId);
+                                                      try {
+                                                        await owner.deliverPendingOrder(orderId);
+                                                        if (context.mounted) {
+                                                          ScaffoldMessenger.of(context).showSnackBar(
+                                                            const SnackBar(content: Text('Order marked Delivered & Pending. Balance recorded.')),
+                                                          );
+                                                        }
+                                                      } catch (e) {
+                                                        if (context.mounted) {
+                                                          ScaffoldMessenger.of(context).showSnackBar(
+                                                            SnackBar(
+                                                              content: Text('Error: ${e.toString().replaceAll("Exception: ", "")}'),
+                                                              backgroundColor: Colors.red,
+                                                            ),
+                                                          );
+                                                        }
+                                                      } finally {
+                                                        if (mounted) setState(() => _submittingOrderId = null);
+                                                      }
+                                                    },
                                             ),
                                           ),
                                         ],

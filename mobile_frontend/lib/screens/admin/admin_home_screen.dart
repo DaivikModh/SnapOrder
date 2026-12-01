@@ -345,6 +345,12 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
+                InitialsAvatar(
+                  name: rest['name'] ?? 'Kitchen',
+                  imageUrl: rest['photo_url'] ?? rest['logo_url'],
+                  radius: 22,
+                ),
+                const SizedBox(width: 12),
                 Expanded(
                   child: Text(
                     rest['name'] ?? '',

@@ -5,6 +5,8 @@
   "main": "server.js",
   "scripts": {
     "test": "node tests/api.test.js",
+    "test:change9": "node tests/change9.test.js",
+    "test:change10": "node tests/change10.test.js",
     "start": "node server.js",
     "dev": "nodemon server.js",
     "migrate": "node scripts/migrate.js",

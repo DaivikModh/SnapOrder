@@ -16,7 +16,7 @@ const CustomerController = {
   getLinkedRestaurant: async (req, res) => {
     try {
       const result = await db.query(
-        `SELECT cp.restaurant_id, r.id, r.name, r.address, r.contact_phone, r.logo_url, 
+        `SELECT cp.restaurant_id, r.id, r.name, r.address, r.contact_phone, r.logo_url, r.photo_url,
                 r.approval_status, r.upi_id, r.upi_account_type, r.upi_verification_status
          FROM customer_profiles cp
          LEFT JOIN restaurants r ON r.id = cp.restaurant_id
@@ -38,7 +38,7 @@ const CustomerController = {
   getApprovedRestaurants: async (req, res) => {
     try {
       const result = await db.query(
-        `SELECT id, name, address, contact_phone, logo_url
+        `SELECT id, name, address, contact_phone, logo_url, photo_url
          FROM restaurants
          WHERE approval_status = 'approved'
          ORDER BY name ASC`
@@ -305,7 +305,7 @@ const CustomerController = {
 
       // Fetch restaurant info
       const restRes = await db.query(
-        "SELECT id, name, address, contact_phone, logo_url, upi_id, approval_status FROM restaurants WHERE id = $1",
+        "SELECT id, name, address, contact_phone, logo_url, photo_url, upi_id, approval_status FROM restaurants WHERE id = $1",
         [restaurantId]
       );
       const restaurant = restRes.rows[0];
