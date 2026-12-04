@@ -85,6 +85,7 @@ router.post("/orders/:id/revive", requireManagerOrAbove, OwnerController.reviveO
 router.get("/staff", requireOwnerOnly, OwnerController.getStaff);
 router.post("/staff", requireOwnerOnly, OwnerController.createStaff);
 router.put("/staff/:id", requireOwnerOnly, OwnerController.updateStaff);
+router.post("/staff/:id/reset-password", requireOwnerOnly, OwnerController.resetStaffPassword);
 router.patch("/staff/:id/deactivate", requireOwnerOnly, OwnerController.deactivateStaff);
 router.patch("/staff/:id/activate", requireOwnerOnly, OwnerController.activateStaff);
 

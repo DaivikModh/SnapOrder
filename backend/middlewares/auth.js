@@ -17,7 +17,7 @@ const authenticate = async (req, res, next) => {
     }
 
     const result = await db.query(
-      `SELECT id, name, phone, email, role, preferred_language, avatar_url, is_active 
+      `SELECT id, name, phone, email, email_verified_at, role, preferred_language, avatar_url, is_active, token_version 
        FROM users WHERE id = $1`,
       [decoded.userId]
     );
@@ -29,6 +29,12 @@ const authenticate = async (req, res, next) => {
     const user = result.rows[0];
     if (!user.is_active) {
       return res.status(403).json({ success: false, message: "Account has been deactivated" });
+    }
+
+    const tokenVer = decoded.tokenVersion ?? 0;
+    const currentVer = user.token_version ?? 0;
+    if (tokenVer !== currentVer) {
+      return res.status(401).json({ success: false, message: "Session expired. Please sign in again." });
     }
 
     req.user = user;
