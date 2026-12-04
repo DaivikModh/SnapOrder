@@ -8,6 +8,7 @@ import '../../providers/auth_provider.dart';
 import '../../providers/owner_provider.dart';
 import '../auth/login_screen.dart';
 import '../profile/edit_profile_screen.dart';
+import '../../widgets/missing_email_banner.dart';
 import 'addons_management_screen.dart';
 import 'daily_menu_screen.dart';
 import 'manage_customers_screen.dart';
@@ -51,7 +52,12 @@ class _OwnerHomeScreenState extends State<OwnerHomeScreen> {
     ];
 
     return Scaffold(
-      body: pages[_currentIndex],
+      body: Column(
+        children: [
+          const MissingEmailBanner(),
+          Expanded(child: pages[_currentIndex]),
+        ],
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _currentIndex,
         onDestinationSelected: (idx) => setState(() => _currentIndex = idx),

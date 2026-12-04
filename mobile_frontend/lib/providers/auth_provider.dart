@@ -20,6 +20,25 @@ class AuthProvider extends ChangeNotifier {
   Map<String, dynamic>? get restaurant => _restaurant;
   Locale get locale => _locale;
   bool get hasCompletedLanguageSetup => _hasCompletedLanguageSetup;
+  bool get hasEmail => (_user?['email']?.toString().trim().isNotEmpty ?? false);
+  bool get isEmailVerified => _user?['email_verified_at'] != null;
+  bool _emailPromptDismissedThisSession = false;
+
+  Future<bool> shouldShowMissingEmailPrompt() async {
+    if (!isAuthenticated || hasEmail || _emailPromptDismissedThisSession) {
+      return false;
+    }
+    final lastDismissed = await StorageService.getLastEmailReminderAt();
+    if (lastDismissed == null) return true;
+    const twentyFourHoursMs = 24 * 60 * 60 * 1000;
+    return DateTime.now().millisecondsSinceEpoch - lastDismissed >= twentyFourHoursMs;
+  }
+
+  Future<void> dismissMissingEmailPrompt() async {
+    _emailPromptDismissedThisSession = true;
+    await StorageService.setLastEmailReminderAt(DateTime.now().millisecondsSinceEpoch);
+    notifyListeners();
+  }
 
   void updateRestaurantLocally(Map<String, dynamic>? updatedRestaurant) {
     if (updatedRestaurant != null) {
@@ -110,6 +129,9 @@ class AuthProvider extends ChangeNotifier {
           _locale = Locale(_user!['preferred_language']);
           await StorageService.setLanguage(_locale.languageCode);
         }
+        // Reset temporary dismissal on fresh login so legacy users are reminded cleanly
+        _emailPromptDismissedThisSession = false;
+        await StorageService.clearLastEmailReminderAt();
         NotificationService.instance.startPolling();
       } else {
         throw Exception(res['message'] ?? 'Login failed');
@@ -174,6 +196,7 @@ class AuthProvider extends ChangeNotifier {
     String? name,
     String? preferredLanguage,
     String? avatarUrl,
+    String? email,
     bool clearAvatar = false,
   }) async {
     _isLoading = true;
@@ -182,6 +205,7 @@ class AuthProvider extends ChangeNotifier {
       final body = <String, dynamic>{};
       if (name != null) body['name'] = name;
       if (preferredLanguage != null) body['preferred_language'] = preferredLanguage;
+      if (email != null) body['email'] = email.trim().toLowerCase();
       if (clearAvatar) {
         body['avatar_url'] = null;
       } else if (avatarUrl != null) {
@@ -213,9 +237,81 @@ class AuthProvider extends ChangeNotifier {
     }
   }
 
+  Future<void> sendEmailVerificationOtp(String email) async {
+    final res = await ApiService.post(ApiConstants.emailSendOtp, {
+      'email': email.trim().toLowerCase(),
+    });
+    if (res['success'] != true) {
+      throw Exception(res['message'] ?? 'Failed to send verification code');
+    }
+  }
+
+  Future<void> verifyEmailOtp(String otp) async {
+    final res = await ApiService.post(ApiConstants.emailVerifyOtp, {
+      'otp': otp.trim(),
+    });
+    if (res['success'] == true) {
+      if (res['user'] is Map<String, dynamic>) {
+        _user = res['user'];
+        _emailPromptDismissedThisSession = false;
+        await StorageService.clearLastEmailReminderAt();
+        notifyListeners();
+      }
+    } else {
+      throw Exception(res['message'] ?? 'Failed to verify email');
+    }
+  }
+
+  Future<String> forgotPassword(String identifier) async {
+    _isLoading = true;
+    notifyListeners();
+    try {
+      final res = await ApiService.post(
+        ApiConstants.forgotPassword,
+        {'identifier': identifier.trim()},
+        withAuth: false,
+      );
+      if (res['success'] == true) {
+        return res['message']?.toString() ??
+            'If an account with these details exists and has a verified email, a recovery code will be sent.';
+      }
+      throw Exception(res['message'] ?? 'Failed to request password reset');
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<void> resetPassword({
+    required String identifier,
+    required String otp,
+    required String newPassword,
+  }) async {
+    _isLoading = true;
+    notifyListeners();
+    try {
+      final res = await ApiService.post(
+        ApiConstants.resetPassword,
+        {
+          'identifier': identifier.trim(),
+          'otp': otp.trim(),
+          'new_password': newPassword,
+        },
+        withAuth: false,
+      );
+      if (res['success'] != true) {
+        throw Exception(res['message'] ?? 'Failed to reset password');
+      }
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
   Future<void> registerCustomer({
     required String name,
     required String phone,
+    required String email,
     required String password,
     String? addressLine,
     String? landmark,
@@ -231,6 +327,7 @@ class AuthProvider extends ChangeNotifier {
         {
           'name': name,
           'phone': phone,
+          'email': email.trim().toLowerCase(),
           'password': password,
           'preferred_language': _locale.languageCode,
           'address_line': addressLine,
@@ -266,6 +363,7 @@ class AuthProvider extends ChangeNotifier {
   Future<void> registerOwner({
     required String name,
     required String phone,
+    required String email,
     required String password,
     required String restaurantName,
     required String restaurantPhone,
@@ -290,6 +388,7 @@ class AuthProvider extends ChangeNotifier {
         final fields = <String, String>{
           'name': name,
           'phone': phone,
+          'email': email.trim().toLowerCase(),
           'password': password,
           'preferred_language': _locale.languageCode,
           'restaurant_name': restaurantName,
@@ -330,6 +429,7 @@ class AuthProvider extends ChangeNotifier {
           {
             'name': name,
             'phone': phone,
+            'email': email.trim().toLowerCase(),
             'password': password,
             'preferred_language': _locale.languageCode,
             'restaurant_name': restaurantName,

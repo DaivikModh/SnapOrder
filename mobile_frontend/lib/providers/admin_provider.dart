@@ -109,4 +109,68 @@ class AdminProvider extends ChangeNotifier {
       notifyListeners();
     }
   }
+
+  Future<void> updateRestaurantAndOwner(dynamic id, Map<String, dynamic> payload) async {
+    final parsedId = _toInt(id);
+    _isLoading = true;
+    notifyListeners();
+    try {
+      final res = await ApiService.put(
+        '${ApiConstants.adminRestaurants}/$parsedId',
+        payload,
+      );
+      if (res['success'] == true) {
+        await loadRestaurants();
+        await loadStats();
+      } else {
+        throw Exception(res['message'] ?? 'Failed to update restaurant details');
+      }
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
+
+  Future<String?> uploadRestaurantPhoto(dynamic id, List<int> bytes, String filename) async {
+    final parsedId = _toInt(id);
+    final res = await ApiService.uploadFile(
+      '${ApiConstants.adminRestaurants}/$parsedId/photo',
+      'photo',
+      bytes,
+      filename,
+    );
+    if (res['success'] == true) {
+      await loadRestaurants();
+      return res['photo_url'] as String?;
+    }
+    throw Exception(res['message'] ?? 'Failed to upload restaurant photo');
+  }
+
+  Future<void> deleteRestaurantPhoto(dynamic id) async {
+    final parsedId = _toInt(id);
+    final res = await ApiService.delete('${ApiConstants.adminRestaurants}/$parsedId/photo');
+    if (res['success'] == true) {
+      await loadRestaurants();
+    } else {
+      throw Exception(res['message'] ?? 'Failed to remove restaurant photo');
+    }
+  }
+
+  Future<void> resetOwnerPassword(dynamic id, String newPassword) async {
+    final parsedId = _toInt(id);
+    _isLoading = true;
+    notifyListeners();
+    try {
+      final res = await ApiService.post(
+        '${ApiConstants.adminRestaurants}/$parsedId/reset-owner-password',
+        {'new_password': newPassword},
+      );
+      if (res['success'] != true) {
+        throw Exception(res['message'] ?? 'Failed to reset owner password');
+      }
+    } finally {
+      _isLoading = false;
+      notifyListeners();
+    }
+  }
 }

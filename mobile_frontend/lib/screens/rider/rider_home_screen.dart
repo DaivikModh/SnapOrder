@@ -5,6 +5,7 @@ import '../../core/theme/app_theme.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/owner_provider.dart';
 import '../profile/edit_profile_screen.dart';
+import '../../widgets/missing_email_banner.dart';
 
 class RiderHomeScreen extends StatefulWidget {
   const RiderHomeScreen({super.key});
@@ -100,6 +101,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
       ),
       body: Column(
         children: [
+          const MissingEmailBanner(),
           // Filter Tabs
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),

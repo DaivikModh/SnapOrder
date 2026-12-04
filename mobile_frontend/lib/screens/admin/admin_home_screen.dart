@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import '../../core/localization/app_localizations.dart';
+import '../../core/services/api_service.dart';
 import '../../core/theme/app_theme.dart';
 import '../../providers/admin_provider.dart';
 import '../../providers/auth_provider.dart';
 import '../../widgets/loading_dialog.dart';
+import '../../widgets/missing_email_banner.dart';
 import '../../core/widgets/initials_avatar.dart';
 import '../auth/login_screen.dart';
 import '../profile/edit_profile_screen.dart';
@@ -84,6 +87,7 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
         child: ListView(
           padding: const EdgeInsets.all(16),
           children: [
+            const MissingEmailBanner(),
             // Stats Banner
             const Text(
               'Platform Overview',
@@ -407,23 +411,23 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
               ),
             ],
             const SizedBox(height: 12),
-            Row(
+            Wrap(
+              spacing: 8,
+              runSpacing: 8,
               children: [
                 if (isPending)
-                  Expanded(
-                    child: ElevatedButton.icon(
-                      style: ElevatedButton.styleFrom(backgroundColor: AppTheme.accentGreen),
-                      onPressed: () async {
-                        LoadingDialog.show(context, message: 'Approving restaurant...');
-                        try {
-                          await admin.approveRestaurant(rest['id'], verifyUpi: true);
-                        } finally {
-                          if (context.mounted) LoadingDialog.hide(context);
-                        }
-                      },
-                      icon: const Icon(Icons.check, size: 16),
-                      label: const Text('Approve Restaurant', style: TextStyle(fontSize: 12)),
-                    ),
+                  ElevatedButton.icon(
+                    style: ElevatedButton.styleFrom(backgroundColor: AppTheme.accentGreen),
+                    onPressed: () async {
+                      LoadingDialog.show(context, message: 'Approving restaurant...');
+                      try {
+                        await admin.approveRestaurant(rest['id'], verifyUpi: true);
+                      } finally {
+                        if (context.mounted) LoadingDialog.hide(context);
+                      }
+                    },
+                    icon: const Icon(Icons.check, size: 16),
+                    label: const Text('Approve Restaurant', style: TextStyle(fontSize: 12)),
                   )
                 else if (isApproved)
                   OutlinedButton(
@@ -438,7 +442,6 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                     },
                     child: const Text('Suspend', style: TextStyle(fontSize: 12)),
                   ),
-                const SizedBox(width: 8),
                 if (hasUpi && !isUpiVerified)
                   OutlinedButton(
                     onPressed: () async {
@@ -451,10 +454,326 @@ class _AdminHomeScreenState extends State<AdminHomeScreen> {
                     },
                     child: const Text('Verify UPI', style: TextStyle(fontSize: 12)),
                   ),
+                OutlinedButton.icon(
+                  onPressed: () => _showEditRestaurantOwnerDialog(context, rest, admin),
+                  icon: const Icon(Icons.edit, size: 15),
+                  label: const Text('Edit', style: TextStyle(fontSize: 12)),
+                ),
+                OutlinedButton.icon(
+                  onPressed: () => _showResetOwnerPasswordDialog(context, rest, admin),
+                  icon: const Icon(Icons.lock_reset, size: 15, color: AppTheme.primaryOrange),
+                  label: const Text('Reset Password', style: TextStyle(fontSize: 12)),
+                ),
               ],
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  void _showEditRestaurantOwnerDialog(BuildContext context, dynamic rest, AdminProvider admin) {
+    final formKey = GlobalKey<FormState>();
+    final restNameCtrl = TextEditingController(text: rest['name'] ?? '');
+    final restPhoneCtrl = TextEditingController(text: rest['contact_phone'] ?? '');
+    final restAddrCtrl = TextEditingController(text: rest['address'] ?? '');
+    final upiCtrl = TextEditingController(text: rest['upi_id'] ?? '');
+    final ownerNameCtrl = TextEditingController(text: rest['owner_name'] ?? '');
+    final ownerPhoneCtrl = TextEditingController(text: rest['owner_phone'] ?? '');
+    final ownerEmailCtrl = TextEditingController(text: rest['owner_email'] ?? '');
+    String upiType = rest['upi_account_type'] ?? 'merchant';
+    String approvalStatus = rest['approval_status'] ?? 'pending';
+
+    showDialog(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setDialogState) => AlertDialog(
+          title: Text('Edit: ${rest['name'] ?? 'Restaurant'}'),
+          content: SizedBox(
+            width: double.maxFinite,
+            child: SingleChildScrollView(
+              child: Form(
+                key: formKey,
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Restaurant Details', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    const SizedBox(height: 8),
+                    Row(
+                      children: [
+                        InitialsAvatar(
+                          name: rest['name'] ?? 'Kitchen',
+                          imageUrl: rest['photo_url'] ?? rest['logo_url'],
+                          radius: 24,
+                        ),
+                        const SizedBox(width: 10),
+                        Expanded(
+                          child: Wrap(
+                            spacing: 6,
+                            children: [
+                              OutlinedButton.icon(
+                                icon: const Icon(Icons.photo_camera, size: 16),
+                                label: const Text('Change Photo', style: TextStyle(fontSize: 12)),
+                                onPressed: () async {
+                                  final picker = ImagePicker();
+                                  final XFile? file = await picker.pickImage(
+                                    source: ImageSource.gallery,
+                                    maxWidth: 1200,
+                                    maxHeight: 1200,
+                                    imageQuality: 85,
+                                  );
+                                  if (file == null) return;
+                                  final bytes = await file.readAsBytes();
+                                  final err = ApiService.validateImageBytes(bytes);
+                                  if (err != null) {
+                                    if (context.mounted) {
+                                      ScaffoldMessenger.of(context).showSnackBar(
+                                        SnackBar(content: Text(err), backgroundColor: Colors.red),
+                                      );
+                                    }
+                                    return;
+                                  }
+                                  await admin.uploadRestaurantPhoto(rest['id'], bytes, file.name);
+                                  if (ctx.mounted) Navigator.pop(ctx);
+                                  if (context.mounted) {
+                                    ScaffoldMessenger.of(context).showSnackBar(
+                                      const SnackBar(content: Text('Restaurant photo updated')),
+                                    );
+                                  }
+                                },
+                              ),
+                              if (rest['photo_url'] != null)
+                                TextButton(
+                                  onPressed: () async {
+                                    await admin.deleteRestaurantPhoto(rest['id']);
+                                    if (ctx.mounted) Navigator.pop(ctx);
+                                  },
+                                  child: const Text('Remove', style: TextStyle(color: Colors.red, fontSize: 12)),
+                                ),
+                            ],
+                          ),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 10),
+                    TextFormField(
+                      controller: restNameCtrl,
+                      decoration: const InputDecoration(labelText: 'Restaurant Name'),
+                      validator: (v) => v == null || v.trim().isEmpty ? 'Required' : null,
+                    ),
+                    const SizedBox(height: 8),
+                    TextFormField(
+                      controller: restPhoneCtrl,
+                      decoration: const InputDecoration(labelText: 'Contact Phone'),
+                      validator: (v) => v == null || v.trim().isEmpty ? 'Required' : null,
+                    ),
+                    const SizedBox(height: 8),
+                    TextFormField(
+                      controller: restAddrCtrl,
+                      maxLines: 2,
+                      decoration: const InputDecoration(labelText: 'Address'),
+                    ),
+                    const SizedBox(height: 8),
+                    TextFormField(
+                      controller: upiCtrl,
+                      decoration: const InputDecoration(labelText: 'UPI ID (Optional)'),
+                    ),
+                    const SizedBox(height: 8),
+                    DropdownButtonFormField<String>(
+                      value: upiType,
+                      decoration: const InputDecoration(labelText: 'UPI Account Type'),
+                      items: const [
+                        DropdownMenuItem(value: 'merchant', child: Text('Merchant')),
+                        DropdownMenuItem(value: 'personal', child: Text('Personal')),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setDialogState(() => upiType = v);
+                      },
+                    ),
+                    const SizedBox(height: 8),
+                    DropdownButtonFormField<String>(
+                      value: approvalStatus,
+                      decoration: const InputDecoration(labelText: 'Approval Status'),
+                      items: const [
+                        DropdownMenuItem(value: 'pending', child: Text('Pending')),
+                        DropdownMenuItem(value: 'approved', child: Text('Approved')),
+                        DropdownMenuItem(value: 'suspended', child: Text('Suspended')),
+                        DropdownMenuItem(value: 'rejected', child: Text('Rejected')),
+                      ],
+                      onChanged: (v) {
+                        if (v != null) setDialogState(() => approvalStatus = v);
+                      },
+                    ),
+                    const Divider(height: 22),
+                    const Text('Owner Account Details', style: TextStyle(fontWeight: FontWeight.bold, fontSize: 13)),
+                    const SizedBox(height: 8),
+                    TextFormField(
+                      controller: ownerNameCtrl,
+                      decoration: const InputDecoration(labelText: 'Owner Name'),
+                      validator: (v) => v == null || v.trim().isEmpty ? 'Required' : null,
+                    ),
+                    const SizedBox(height: 8),
+                    TextFormField(
+                      controller: ownerPhoneCtrl,
+                      keyboardType: TextInputType.phone,
+                      decoration: const InputDecoration(labelText: 'Owner Login Phone'),
+                      validator: (v) => v == null || v.trim().isEmpty ? 'Required' : null,
+                    ),
+                    const SizedBox(height: 8),
+                    TextFormField(
+                      controller: ownerEmailCtrl,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: const InputDecoration(labelText: 'Owner Email'),
+                      validator: (v) {
+                        final t = v?.trim() ?? '';
+                        if (t.isNotEmpty && !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]{2,}$').hasMatch(t)) {
+                          return 'Invalid email';
+                        }
+                        return null;
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+            ElevatedButton(
+              onPressed: () async {
+                if (!formKey.currentState!.validate()) return;
+                final confirmed = await showDialog<bool>(
+                  context: ctx,
+                  builder: (c2) => AlertDialog(
+                    title: const Text('Confirm Changes'),
+                    content: const Text('Save these restaurant and owner account updates?'),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(c2, false), child: const Text('Back')),
+                      ElevatedButton(onPressed: () => Navigator.pop(c2, true), child: const Text('Confirm')),
+                    ],
+                  ),
+                );
+                if (confirmed != true) return;
+                if (ctx.mounted) Navigator.pop(ctx);
+                try {
+                  await admin.updateRestaurantAndOwner(rest['id'], {
+                    'name': restNameCtrl.text.trim(),
+                    'contact_phone': restPhoneCtrl.text.trim(),
+                    'address': restAddrCtrl.text.trim(),
+                    'upi_id': upiCtrl.text.trim().isNotEmpty ? upiCtrl.text.trim() : null,
+                    'upi_account_type': upiType,
+                    'approval_status': approvalStatus,
+                    'owner_name': ownerNameCtrl.text.trim(),
+                    'owner_phone': ownerPhoneCtrl.text.trim(),
+                    if (ownerEmailCtrl.text.trim().isNotEmpty)
+                      'owner_email': ownerEmailCtrl.text.trim().toLowerCase(),
+                  });
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Restaurant & owner details updated'),
+                        backgroundColor: Colors.green,
+                      ),
+                    );
+                  }
+                } catch (e) {
+                  if (context.mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(e.toString().replaceAll('Exception: ', '')),
+                        backgroundColor: Colors.red,
+                      ),
+                    );
+                  }
+                }
+              },
+              child: const Text('Save Changes'),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  void _showResetOwnerPasswordDialog(BuildContext context, dynamic rest, AdminProvider admin) {
+    final formKey = GlobalKey<FormState>();
+    final passCtrl = TextEditingController();
+    final confirmCtrl = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Reset Owner Password (${rest['owner_name'] ?? ''})'),
+        content: Form(
+          key: formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Enter a new password for the restaurant owner. Their active sessions will be signed out.',
+                style: TextStyle(fontSize: 12, color: Colors.black54),
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: passCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'New Password'),
+                validator: (v) => v == null || v.length < 6 ? 'Min 6 characters' : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: confirmCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'Confirm New Password'),
+                validator: (v) => v != passCtrl.text ? 'Passwords do not match' : null,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primaryOrange),
+            onPressed: () async {
+              if (!formKey.currentState!.validate()) return;
+              final confirmed = await showDialog<bool>(
+                context: ctx,
+                builder: (c2) => AlertDialog(
+                  title: const Text('Confirm Password Reset'),
+                  content: Text('Reset password for ${rest['owner_name'] ?? 'owner'} and revoke active sessions?'),
+                  actions: [
+                    TextButton(onPressed: () => Navigator.pop(c2, false), child: const Text('Back')),
+                    ElevatedButton(onPressed: () => Navigator.pop(c2, true), child: const Text('Reset')),
+                  ],
+                ),
+              );
+              if (confirmed != true) return;
+              if (ctx.mounted) Navigator.pop(ctx);
+              try {
+                await admin.resetOwnerPassword(rest['id'], passCtrl.text);
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Owner password reset successfully'),
+                      backgroundColor: Colors.green,
+                    ),
+                  );
+                }
+              } catch (e) {
+                if (context.mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text(e.toString().replaceAll('Exception: ', '')),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                }
+              }
+            },
+            child: const Text('Reset Password', style: TextStyle(color: Colors.white)),
+          ),
+        ],
       ),
     );
   }
