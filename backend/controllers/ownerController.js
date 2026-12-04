@@ -4,6 +4,7 @@ const db = require("../config/db");
 const translationService = require("../services/translationService");
 const NotificationService = require("../services/notificationService");
 const { safeUnlinkDiskPath, safeDeleteUploadIfUnreferenced } = require("../middlewares/upload");
+const { normalizeEmail, isValidEmail } = require("../utils/validation");
 
 const getTodayDateString = (tz = "Asia/Kolkata") => {
   return new Intl.DateTimeFormat("en-CA", {
@@ -3034,7 +3035,8 @@ OwnerController.collectCustomerPayment = async (req, res) => {
 OwnerController.getStaff = async (req, res) => {
   try {
     const result = await db.query(
-      `SELECT rs.id, rs.role, rs.is_active, rs.created_at, u.id as user_id, u.name, u.phone
+      `SELECT rs.id, rs.role, rs.is_active, rs.created_at,
+              u.id as user_id, u.name, u.phone, u.email, u.email_verified_at, u.avatar_url
        FROM restaurant_staff rs
        JOIN users u ON u.id = rs.user_id
        WHERE rs.restaurant_id = $1
@@ -3051,12 +3053,22 @@ OwnerController.getStaff = async (req, res) => {
 OwnerController.createStaff = async (req, res) => {
   const client = await db.getClient();
   try {
-    const { name, phone, password, role } = req.body;
-    if (!name || !phone || !password || !role) {
-      return res.status(400).json({ success: false, message: "Name, phone, password, and role are required" });
+    const { name, phone, email, password, role } = req.body;
+    if (!name || !phone || !email || !password || !role) {
+      return res.status(400).json({
+        success: false,
+        message: "Name, phone, email, password, and role are required",
+      });
     }
     if (!["rider", "manager"].includes(role)) {
       return res.status(400).json({ success: false, message: "Role must be 'rider' or 'manager'" });
+    }
+    const normalizedEmail = normalizeEmail(email);
+    if (!isValidEmail(normalizedEmail)) {
+      return res.status(400).json({ success: false, message: "Please enter a valid email address" });
+    }
+    if (String(password).length < 6) {
+      return res.status(400).json({ success: false, message: "Password must be at least 6 characters" });
     }
 
     const bcrypt = require("bcrypt");
@@ -3065,17 +3077,28 @@ OwnerController.createStaff = async (req, res) => {
     await client.query("BEGIN");
 
     // Check phone uniqueness
-    const existing = await client.query("SELECT id FROM users WHERE phone = $1", [phone]);
+    const existing = await client.query("SELECT id FROM users WHERE phone = $1", [phone.trim()]);
     if (existing.rowCount > 0) {
       await client.query("ROLLBACK");
       return res.status(400).json({ success: false, message: "Phone number already registered" });
     }
 
-    // Create user
+    // Check email uniqueness (case-insensitive)
+    const existingEmail = await client.query(
+      "SELECT id FROM users WHERE LOWER(BTRIM(email)) = $1",
+      [normalizedEmail]
+    );
+    if (existingEmail.rowCount > 0) {
+      await client.query("ROLLBACK");
+      return res.status(409).json({ success: false, message: "Email address already registered" });
+    }
+
+    // Create user (auto-verify email on new staff creation)
     const userRes = await client.query(
-      `INSERT INTO users (name, phone, password_hash, role, preferred_language)
-       VALUES ($1, $2, $3, $4, 'en') RETURNING id, name, phone, role`,
-      [name.trim(), phone.trim(), passwordHash, role]
+      `INSERT INTO users (name, phone, email, email_verified_at, password_hash, role, preferred_language)
+       VALUES ($1, $2, $3, NOW(), $4, $5, 'en')
+       RETURNING id, name, phone, email, email_verified_at, role`,
+      [name.trim(), phone.trim(), normalizedEmail, passwordHash, role]
     );
     const user = userRes.rows[0];
 
@@ -3086,10 +3109,21 @@ OwnerController.createStaff = async (req, res) => {
       [req.restaurant.id, user.id, role, req.user.id]
     );
 
+    await client.query(
+      `INSERT INTO audit_events (actor_user_id, restaurant_id, event_type, entity_type, entity_id, details)
+       VALUES ($1, $2, 'owner_staff_created', 'user', $3, $4::jsonb)`,
+      [req.user.id, req.restaurant.id, user.id, JSON.stringify({ staff_id: staffRes.rows[0].id, role })]
+    );
+
     await client.query("COMMIT");
-    return res.status(201).json({ success: true, staff: { ...staffRes.rows[0], ...user } });
+    return res.status(201).json({ success: true, staff: { ...user, ...staffRes.rows[0] } });
   } catch (error) {
-    await client.query("ROLLBACK");
+    try {
+      await client.query("ROLLBACK");
+    } catch (_) {}
+    if (error.code === "23505") {
+      return res.status(409).json({ success: false, message: "Phone number or email is already registered" });
+    }
     console.error("createStaff error:", error);
     return res.status(500).json({ success: false, message: "Error creating staff account" });
   } finally {
@@ -3098,28 +3132,201 @@ OwnerController.createStaff = async (req, res) => {
 };
 
 OwnerController.updateStaff = async (req, res) => {
+  const client = await db.getClient();
   try {
     const { id } = req.params; // staff record id
-    const { name, role } = req.body;
+    const { name, phone, email, role } = req.body;
+
+    await client.query("BEGIN");
 
     // Verify staff belongs to this restaurant
-    const staffRes = await db.query("SELECT * FROM restaurant_staff WHERE id = $1 AND restaurant_id = $2", [id, req.restaurant.id]);
-    if (staffRes.rowCount === 0) return res.status(404).json({ success: false, message: "Staff not found" });
+    const staffRes = await client.query(
+      `SELECT rs.*, u.email as current_email
+       FROM restaurant_staff rs
+       JOIN users u ON u.id = rs.user_id
+       WHERE rs.id = $1 AND rs.restaurant_id = $2
+       FOR UPDATE OF rs`,
+      [id, req.restaurant.id]
+    );
+    if (staffRes.rowCount === 0) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ success: false, message: "Staff not found" });
+    }
 
     const staff = staffRes.rows[0];
+    const changedFields = [];
 
-    if (name) {
-      await db.query("UPDATE users SET name = $1, updated_at = NOW() WHERE id = $2", [name.trim(), staff.user_id]);
-    }
-    if (role && ["rider", "manager"].includes(role)) {
-      await db.query("UPDATE users SET role = $1 WHERE id = $2", [role, staff.user_id]);
-      await db.query("UPDATE restaurant_staff SET role = $1, updated_at = NOW() WHERE id = $2", [role, id]);
+    if (role !== undefined && !["rider", "manager"].includes(role)) {
+      await client.query("ROLLBACK");
+      return res.status(400).json({ success: false, message: "Role must be 'rider' or 'manager'" });
     }
 
+    const userUpdates = [];
+    const userValues = [];
+    let uIdx = 1;
+
+    if (name !== undefined) {
+      if (!String(name).trim()) {
+        await client.query("ROLLBACK");
+        return res.status(400).json({ success: false, message: "Staff name cannot be empty" });
+      }
+      userUpdates.push(`name = $${uIdx++}`);
+      userValues.push(String(name).trim());
+      changedFields.push("name");
+    }
+
+    if (phone !== undefined) {
+      const trimmedPhone = String(phone).trim();
+      if (!trimmedPhone) {
+        await client.query("ROLLBACK");
+        return res.status(400).json({ success: false, message: "Staff phone cannot be empty" });
+      }
+      const dupPhone = await client.query(
+        "SELECT id FROM users WHERE phone = $1 AND id <> $2",
+        [trimmedPhone, staff.user_id]
+      );
+      if (dupPhone.rowCount > 0) {
+        await client.query("ROLLBACK");
+        return res.status(409).json({ success: false, message: "Phone number already in use by another user" });
+      }
+      userUpdates.push(`phone = $${uIdx++}`);
+      userValues.push(trimmedPhone);
+      changedFields.push("phone");
+    }
+
+    if (email !== undefined) {
+      const normalizedEmail = email ? normalizeEmail(email) : null;
+      if (normalizedEmail) {
+        if (!isValidEmail(normalizedEmail)) {
+          await client.query("ROLLBACK");
+          return res.status(400).json({ success: false, message: "Please enter a valid email address" });
+        }
+        const dupEmail = await client.query(
+          "SELECT id FROM users WHERE LOWER(BTRIM(email)) = $1 AND id <> $2",
+          [normalizedEmail, staff.user_id]
+        );
+        if (dupEmail.rowCount > 0) {
+          await client.query("ROLLBACK");
+          return res.status(409).json({ success: false, message: "Email address already in use by another user" });
+        }
+        if (normalizedEmail !== normalizeEmail(staff.current_email || "")) {
+          userUpdates.push(`email = $${uIdx++}`);
+          userValues.push(normalizedEmail);
+          userUpdates.push(`email_verified_at = NOW()`);
+          changedFields.push("email");
+        }
+      }
+    }
+
+    if (role !== undefined && role !== staff.role) {
+      userUpdates.push(`role = $${uIdx++}`);
+      userValues.push(role);
+      await client.query(
+        "UPDATE restaurant_staff SET role = $1, updated_at = NOW() WHERE id = $2",
+        [role, id]
+      );
+      changedFields.push("role");
+    }
+
+    if (userUpdates.length > 0) {
+      userUpdates.push(`updated_at = NOW()`);
+      userValues.push(staff.user_id);
+      await client.query(
+        `UPDATE users SET ${userUpdates.join(", ")} WHERE id = $${uIdx}`,
+        userValues
+      );
+    }
+
+    await client.query(
+      `INSERT INTO audit_events (actor_user_id, restaurant_id, event_type, entity_type, entity_id, details)
+       VALUES ($1, $2, 'owner_staff_updated', 'user', $3, $4::jsonb)`,
+      [
+        req.user.id,
+        req.restaurant.id,
+        staff.user_id,
+        JSON.stringify({ staff_id: staff.id, changed_fields: changedFields }),
+      ]
+    );
+
+    await client.query("COMMIT");
     return res.json({ success: true, message: "Staff updated" });
   } catch (error) {
+    try {
+      await client.query("ROLLBACK");
+    } catch (_) {}
+    if (error.code === "23505") {
+      return res.status(409).json({ success: false, message: "Phone number or email is already in use" });
+    }
     console.error("updateStaff error:", error);
     return res.status(500).json({ success: false, message: "Error updating staff" });
+  } finally {
+    client.release();
+  }
+};
+
+OwnerController.resetStaffPassword = async (req, res) => {
+  const staffId = parseInt(req.params.id, 10);
+  if (isNaN(staffId) || staffId <= 0) {
+    return res.status(400).json({ success: false, message: "Invalid staff ID" });
+  }
+
+  const { new_password } = req.body;
+  if (!new_password || String(new_password).length < 6) {
+    return res.status(400).json({ success: false, message: "New password must be at least 6 characters" });
+  }
+
+  const client = await db.getClient();
+  try {
+    await client.query("BEGIN");
+
+    const staffRes = await client.query(
+      "SELECT * FROM restaurant_staff WHERE id = $1 AND restaurant_id = $2",
+      [staffId, req.restaurant.id]
+    );
+    if (staffRes.rowCount === 0) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ success: false, message: "Staff not found" });
+    }
+    const staff = staffRes.rows[0];
+    const bcrypt = require("bcrypt");
+    const newHash = await bcrypt.hash(String(new_password), 12);
+
+    await client.query(
+      `UPDATE users
+       SET password_hash = $1,
+           token_version = token_version + 1,
+           password_reset_otp_hash = NULL,
+           password_reset_otp_expires_at = NULL,
+           password_reset_otp_attempts = 0,
+           updated_at = NOW()
+       WHERE id = $2`,
+      [newHash, staff.user_id]
+    );
+
+    await client.query(
+      `INSERT INTO audit_events (actor_user_id, restaurant_id, event_type, entity_type, entity_id, details)
+       VALUES ($1, $2, 'owner_reset_staff_password', 'user', $3, $4::jsonb)`,
+      [
+        req.user.id,
+        req.restaurant.id,
+        staff.user_id,
+        JSON.stringify({ staff_id: staff.id, changed_fields: ["password_hash", "token_version"] }),
+      ]
+    );
+
+    await client.query("COMMIT");
+    return res.json({
+      success: true,
+      message: "Staff password reset successfully. Active staff sessions have been revoked.",
+    });
+  } catch (error) {
+    try {
+      await client.query("ROLLBACK");
+    } catch (_) {}
+    console.error("resetStaffPassword error:", error);
+    return res.status(500).json({ success: false, message: "Error resetting staff password" });
+  } finally {
+    client.release();
   }
 };
 
@@ -3131,7 +3338,10 @@ OwnerController.deactivateStaff = async (req, res) => {
       [id, req.restaurant.id]
     );
     if (result.rowCount === 0) return res.status(404).json({ success: false, message: "Staff not found" });
-    await db.query("UPDATE users SET is_active = FALSE WHERE id = $1", [result.rows[0].user_id]);
+    await db.query(
+      "UPDATE users SET is_active = FALSE, token_version = token_version + 1, updated_at = NOW() WHERE id = $1",
+      [result.rows[0].user_id]
+    );
     return res.json({ success: true, message: "Staff deactivated" });
   } catch (error) {
     console.error("deactivateStaff error:", error);

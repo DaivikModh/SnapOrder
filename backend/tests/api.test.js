@@ -249,6 +249,7 @@ async function runTests() {
       const regRes = await request("POST", "/api/auth/register-owner", {
         name: "Second Owner",
         phone: secondPhone,
+        email: `secondowner_${secondPhone}@example.com`,
         password: "ownerpassword2",
         restaurant_name: "Shiv Tiffin Service",
         restaurant_phone: secondPhone,
@@ -604,6 +605,7 @@ async function runTests() {
     const regWithAvatarRes = await request("POST", "/api/auth/register", {
       name: "Avatar Test User",
       phone: avatarCustPhone,
+      email: `avatar_${avatarCustPhone}@example.com`,
       password: "password123",
       avatar_url: uploadedAvatarUrl,
     });
@@ -620,6 +622,7 @@ async function runTests() {
     const regWithoutAvatarRes = await request("POST", "/api/auth/register", {
       name: "No Avatar User",
       phone: noAvatarCustPhone,
+      email: `noavatar_${noAvatarCustPhone}@example.com`,
       password: "password123",
     });
     assert(regWithoutAvatarRes.status === 201, "Customer registration succeeds without avatar");
@@ -820,6 +823,7 @@ async function runTests() {
     const newOwnerRegisterRes = await request("POST", "/api/auth/register-owner", {
       name: "New Chef",
       phone: randomAdminTestPhone,
+      email: `newchef_${randomAdminTestPhone}@example.com`,
       password: "password123",
       restaurant_name: "Fresh Kitchen Central",
       restaurant_phone: randomAdminTestPhone,

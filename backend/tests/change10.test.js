@@ -169,6 +169,7 @@ async function runChange10Tests() {
       {
         name: "Photo Owner",
         phone: regPhone1,
+        email: `photoowner_${regPhone1}@example.com`,
         password: "password123",
         restaurant_name: "Royal Photo Kitchen",
         restaurant_phone: regPhone1,
@@ -222,6 +223,7 @@ async function runChange10Tests() {
     const regNoPhoto = await request("POST", "/api/auth/register-owner", {
       name: "No Photo Owner",
       phone: regPhone2,
+      email: `nophotoowner_${regPhone2}@example.com`,
       password: "password123",
       restaurant_name: "Fallback Kitchen",
       restaurant_phone: regPhone2,
@@ -239,6 +241,7 @@ async function runChange10Tests() {
       {
         name: "Spoof Owner",
         phone: regPhoneBad,
+        email: `spoofowner_${regPhoneBad}@example.com`,
         password: "password123",
         restaurant_name: "Bad Kitchen",
         restaurant_phone: regPhoneBad,
@@ -264,6 +267,7 @@ async function runChange10Tests() {
       {
         name: "Dup Owner",
         phone: regPhone1,
+        email: `dupowner_${regPhone1}@example.com`,
         password: "password123",
         restaurant_name: "Dup Kitchen",
         restaurant_phone: regPhone1,
