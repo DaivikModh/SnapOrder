@@ -27,6 +27,8 @@ const ownerRoutes = require("./routes/owner");
 const customerRoutes = require("./routes/customer");
 const notificationRoutes = require("./routes/notifications");
 const translationService = require("./services/translationService");
+const MailService = require("./services/mailService");
+const { normalizeEmail, isValidEmail } = require("./utils/validation");
 const db = require("./config/db");
 
 // Ensure translations are backfilled
@@ -46,6 +48,74 @@ app.get("/api/health", (req, res) => {
     service: "Dream Thali API",
   });
 });
+
+// Test email delivery via URL query param: GET /api/test-email?email=someone@example.com
+const testEmailRateMap = new Map();
+async function handleTestEmail(req, res) {
+  const ip = req.ip || req.socket?.remoteAddress || "unknown";
+  const now = Date.now();
+  const windowMs = 15 * 60 * 1000;
+  const recent = (testEmailRateMap.get(ip) || []).filter((ts) => now - ts < windowMs);
+  if (recent.length >= 10) {
+    return res.status(429).json({
+      success: false,
+      message: "Too many test email requests. Please wait a few minutes.",
+    });
+  }
+  recent.push(now);
+  testEmailRateMap.set(ip, recent);
+
+  const rawTo = String(req.query.email || req.query.to || "").trim();
+  const to = normalizeEmail(rawTo);
+  if (!to || !isValidEmail(to)) {
+    return res.status(400).json({
+      success: false,
+      message: "Please provide a valid email in the URL query parameter, e.g. ?email=you@example.com",
+    });
+  }
+
+  const mailConfig = MailService.getDiagnosticSummary();
+  if (!mailConfig.configured) {
+    return res.status(503).json({
+      success: false,
+      message: "Mail service is not configured on the server (check MAIL_USER, MAIL_PASSWORD, MAIL_FROM_ADDRESS).",
+      mailConfig,
+    });
+  }
+
+  try {
+    const info = await MailService.sendMail({
+      to,
+      subject: "Dream Thali — SMTP Test Email",
+      text: `Hello!\n\nThis is a test email from the Dream Thali backend sent at ${new Date().toISOString()} to verify SMTP email delivery.\n\n— Dream Thali`,
+      html: `<div style="font-family: Arial, sans-serif; max-width: 520px; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
+        <h2 style="color: #FF6B2C; margin-top: 0;">Dream Thali SMTP Test</h2>
+        <p>Your backend email configuration is working!</p>
+        <p style="font-size: 13px; color: #666;">Sent at: ${new Date().toISOString()}</p>
+      </div>`,
+    });
+
+    return res.json({
+      success: true,
+      message: `Test email sent successfully to ${to}`,
+      to,
+      messageId: info?.messageId || null,
+      mailConfig,
+    });
+  } catch (err) {
+    console.error("Test email delivery failed:", err);
+    return res.status(502).json({
+      success: false,
+      message: "Failed to send test email",
+      error: err.message,
+      code: err.code || null,
+      mailConfig,
+    });
+  }
+}
+
+app.get("/api/test-email", handleTestEmail);
+app.get("/api/health/test-email", handleTestEmail);
 
 // Public recovery helper page (no OTP in URL)
 app.get("/recovery", (req, res) => {

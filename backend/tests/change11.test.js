@@ -100,11 +100,23 @@ async function runTests() {
     `);
     assert(idxCheck.rows.length === 1, "Migration 017 created partial unique index idx_users_email_lower_unique");
 
-    // 2. Public Recovery Page
+    // 2. Public Recovery Page & Test Email Endpoint
     const recoveryPageRes = await request("GET", "/recovery");
     assert(
       recoveryPageRes.status === 200 && String(recoveryPageRes.raw).includes("Dream Thali"),
       "GET /recovery serves Dream Thali recovery HTML page"
+    );
+
+    const testEmailBad = await request("GET", "/api/test-email?email=invalid");
+    assert(testEmailBad.status === 400, "GET /api/test-email rejects invalid email query param (400)");
+
+    sentEmails.length = 0;
+    const testEmailOk = await request("GET", `/api/test-email?email=probe_${ts}@example.com`);
+    assert(
+      testEmailOk.status === 200 &&
+        testEmailOk.body.success === true &&
+        sentEmails.length === 1,
+      "GET /api/test-email sends test email to URL query parameter"
     );
 
     // 3. Required & Unique Email on Registration

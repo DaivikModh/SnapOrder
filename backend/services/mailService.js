@@ -128,12 +128,26 @@ async function sendEmailVerificationOtp({ to, userName, otp, expiryMinutes = 10 
   return sendMail({ to, subject, text, html });
 }
 
+function getDiagnosticSummary() {
+  const cfg = getMailConfig();
+  return {
+    configured: isConfigured(),
+    host: cfg.host,
+    port: cfg.port,
+    secure: cfg.secure,
+    fromName: cfg.fromName,
+    fromAddress: isPlaceholder(cfg.fromAddress) ? null : cfg.fromAddress,
+  };
+}
+
 function setTestTransport(transport) {
   customTransportOverride = transport;
 }
 
 module.exports = {
   isConfigured,
+  getDiagnosticSummary,
+  sendMail,
   sendPasswordResetOtp,
   sendEmailVerificationOtp,
   setTestTransport,
