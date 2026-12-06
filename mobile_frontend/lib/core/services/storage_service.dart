@@ -8,6 +8,7 @@ class StorageService {
   static const String _keyUserId = 'user_id';
   static const String _keyUserName = 'user_name';
   static const String _keyUserPhone = 'user_phone';
+  static const String _keyLastEmailReminderAt = 'last_email_reminder_at';
 
   static Future<void> saveAuthData({
     required String token,
@@ -63,6 +64,21 @@ class StorageService {
       'name': prefs.getString(_keyUserName),
       'phone': prefs.getString(_keyUserPhone),
     };
+  }
+
+  static Future<int?> getLastEmailReminderAt() async {
+    final prefs = await SharedPreferences.getInstance();
+    return prefs.getInt(_keyLastEmailReminderAt);
+  }
+
+  static Future<void> setLastEmailReminderAt(int epochMs) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setInt(_keyLastEmailReminderAt, epochMs);
+  }
+
+  static Future<void> clearLastEmailReminderAt() async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.remove(_keyLastEmailReminderAt);
   }
 
   static Future<void> clearAll() async {

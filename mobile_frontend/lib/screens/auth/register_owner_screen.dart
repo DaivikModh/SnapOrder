@@ -1,5 +1,6 @@
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:provider/provider.dart';
 import '../../core/localization/app_localizations.dart';
@@ -19,6 +20,7 @@ class RegisterOwnerScreen extends StatefulWidget {
 class _RegisterOwnerScreenState extends State<RegisterOwnerScreen> {
   final _nameController = TextEditingController();
   final _phoneController = TextEditingController();
+  final _emailController = TextEditingController();
   final _passwordController = TextEditingController();
   final _restaurantNameController = TextEditingController();
   final _restaurantPhoneController = TextEditingController();
@@ -38,6 +40,7 @@ class _RegisterOwnerScreenState extends State<RegisterOwnerScreen> {
   void dispose() {
     _nameController.dispose();
     _phoneController.dispose();
+    _emailController.dispose();
     _passwordController.dispose();
     _restaurantNameController.dispose();
     _restaurantPhoneController.dispose();
@@ -97,6 +100,7 @@ class _RegisterOwnerScreenState extends State<RegisterOwnerScreen> {
       await auth.registerOwner(
         name: _nameController.text.trim(),
         phone: _phoneController.text.trim(),
+        email: _emailController.text.trim().toLowerCase(),
         password: _passwordController.text,
         restaurantName: _restaurantNameController.text.trim(),
         restaurantPhone: _restaurantPhoneController.text.trim(),
@@ -109,6 +113,7 @@ class _RegisterOwnerScreenState extends State<RegisterOwnerScreen> {
         restaurantPhotoBytes: _restaurantPhotoBytes,
         restaurantPhotoFilename: _restaurantPhotoFilename,
       );
+      TextInput.finishAutofillContext();
       if (!mounted) return;
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => const OwnerHomeScreen()),
@@ -203,26 +208,53 @@ class _RegisterOwnerScreenState extends State<RegisterOwnerScreen> {
                       (v == null || v.trim().isEmpty) ? 'Please enter owner name' : null,
                 ),
                 const SizedBox(height: 14),
-                TextFormField(
-                  controller: _phoneController,
-                  keyboardType: TextInputType.phone,
-                  decoration: const InputDecoration(
-                    labelText: 'Owner Login Phone',
-                    prefixIcon: Icon(Icons.phone_android_outlined),
+                AutofillGroup(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      TextFormField(
+                        controller: _phoneController,
+                        keyboardType: TextInputType.phone,
+                        autofillHints: const [AutofillHints.telephoneNumber, AutofillHints.username],
+                        decoration: const InputDecoration(
+                          labelText: 'Owner Login Phone',
+                          prefixIcon: Icon(Icons.phone_android_outlined),
+                        ),
+                        validator: (v) =>
+                            (v == null || v.trim().isEmpty) ? 'Please enter phone number' : null,
+                      ),
+                      const SizedBox(height: 14),
+                      TextFormField(
+                        controller: _emailController,
+                        keyboardType: TextInputType.emailAddress,
+                        autofillHints: const [AutofillHints.email],
+                        decoration: const InputDecoration(
+                          labelText: 'Owner Email Address',
+                          prefixIcon: Icon(Icons.email_outlined),
+                        ),
+                        validator: (v) {
+                          final trimmed = v?.trim() ?? '';
+                          if (trimmed.isEmpty) return 'Email address is required';
+                          if (!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]{2,}$').hasMatch(trimmed)) {
+                            return 'Please enter a valid email address';
+                          }
+                          return null;
+                        },
+                      ),
+                      const SizedBox(height: 14),
+                      TextFormField(
+                        controller: _passwordController,
+                        obscureText: true,
+                        autofillHints: const [AutofillHints.newPassword],
+                        decoration: InputDecoration(
+                          labelText: l10n.translate('password'),
+                          prefixIcon: const Icon(Icons.lock_outline),
+                        ),
+                        validator: (v) =>
+                            (v == null || v.length < 6) ? 'Password must be at least 6 characters' : null,
+                      ),
+                    ],
                   ),
-                  validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? 'Please enter phone number' : null,
-                ),
-                const SizedBox(height: 14),
-                TextFormField(
-                  controller: _passwordController,
-                  obscureText: true,
-                  decoration: InputDecoration(
-                    labelText: l10n.translate('password'),
-                    prefixIcon: const Icon(Icons.lock_outline),
-                  ),
-                  validator: (v) =>
-                      (v == null || v.length < 6) ? 'Password must be at least 6 characters' : null,
                 ),
                 const SizedBox(height: 24),
                 const Text(

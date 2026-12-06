@@ -95,6 +95,15 @@ class _OwnerOrdersScreenState extends State<OwnerOrdersScreen> with SingleTicker
     }
   }
 
+  Future<void> _callCustomer(String? phone) async {
+    final ok = await ExternalLaunchService.launchDialer(phone);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open phone dialer')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final l10n = AppLocalizations.of(context);
@@ -303,6 +312,24 @@ class _OwnerOrdersScreenState extends State<OwnerOrdersScreen> with SingleTicker
                             ),
                           ),
                         ),
+                        if ((order['customer_phone'] ?? order['guest_phone'] ?? '').toString().trim().isNotEmpty) ...[
+                          const SizedBox(width: 6),
+                          TextButton.icon(
+                            style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                            onPressed: () => _callCustomer(
+                              (order['customer_phone'] ?? order['guest_phone']).toString(),
+                            ),
+                            icon: const Icon(Icons.call, size: 14, color: AppTheme.accentGreen),
+                            label: const Text(
+                              'Call',
+                              style: TextStyle(
+                                fontSize: 12,
+                                fontWeight: FontWeight.w600,
+                                color: AppTheme.accentGreen,
+                              ),
+                            ),
+                          ),
+                        ],
                       ],
                     ),
                   const Divider(height: 16),

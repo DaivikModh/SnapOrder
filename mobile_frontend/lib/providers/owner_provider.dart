@@ -795,6 +795,7 @@ class OwnerProvider extends ChangeNotifier {
   Future<void> createStaff({
     required String name,
     required String phone,
+    required String email,
     required String password,
     required String role,
   }) async {
@@ -804,6 +805,7 @@ class OwnerProvider extends ChangeNotifier {
       final res = await ApiService.post(ApiConstants.ownerStaff, {
         'name': name.trim(),
         'phone': phone.trim(),
+        'email': email.trim().toLowerCase(),
         'password': password,
         'role': role,
       });
@@ -818,16 +820,34 @@ class OwnerProvider extends ChangeNotifier {
     }
   }
 
-  Future<void> updateStaff(dynamic id, {String? name, String? role}) async {
+  Future<void> updateStaff(
+    dynamic id, {
+    String? name,
+    String? phone,
+    String? email,
+    String? role,
+  }) async {
     final staffId = _toInt(id);
     final res = await ApiService.put('${ApiConstants.ownerStaff}/$staffId', {
       if (name != null) 'name': name.trim(),
+      if (phone != null) 'phone': phone.trim(),
+      if (email != null && email.trim().isNotEmpty) 'email': email.trim().toLowerCase(),
       if (role != null) 'role': role,
     });
     if (res['success'] == true) {
       await loadStaff();
     } else {
       throw Exception(res['message'] ?? 'Failed to update staff');
+    }
+  }
+
+  Future<void> resetStaffPassword(dynamic id, String newPassword) async {
+    final staffId = _toInt(id);
+    final res = await ApiService.post('${ApiConstants.ownerStaff}/$staffId/reset-password', {
+      'new_password': newPassword,
+    });
+    if (res['success'] != true) {
+      throw Exception(res['message'] ?? 'Failed to reset staff password');
     }
   }
 

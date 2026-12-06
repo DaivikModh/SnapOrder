@@ -18,6 +18,7 @@ class EditProfileScreen extends StatefulWidget {
 class _EditProfileScreenState extends State<EditProfileScreen> {
   final _formKey = GlobalKey<FormState>();
   final _nameController = TextEditingController();
+  final _emailController = TextEditingController();
   final _upiIdController = TextEditingController();
   final _restaurantNameController = TextEditingController();
   final _contactPhoneController = TextEditingController();
@@ -47,6 +48,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
     final owner = Provider.of<OwnerProvider>(context, listen: false);
 
     _nameController.text = auth.user?['name'] ?? '';
+    _emailController.text = auth.user?['email'] ?? '';
     _selectedLanguage = auth.user?['preferred_language'] ?? auth.locale.languageCode;
     _savedAvatarUrl = auth.user?['avatar_url'];
 
@@ -63,6 +65,7 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
   @override
   void dispose() {
     _nameController.dispose();
+    _emailController.dispose();
     _upiIdController.dispose();
     _restaurantNameController.dispose();
     _contactPhoneController.dispose();
@@ -161,6 +164,98 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
       _removeRestaurantPhotoRequested =
           _savedRestaurantPhotoUrl != null && _savedRestaurantPhotoUrl!.isNotEmpty;
     });
+  }
+
+  Future<void> _startEmailVerification() async {
+    final email = _emailController.text.trim().toLowerCase();
+    if (!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]{2,}$').hasMatch(email)) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Please enter a valid email address first'), backgroundColor: Colors.red),
+      );
+      return;
+    }
+
+    final auth = Provider.of<AuthProvider>(context, listen: false);
+    try {
+      await auth.sendEmailVerificationOtp(email);
+      if (!mounted) return;
+      final otpCtrl = TextEditingController();
+      await showDialog(
+        context: context,
+        barrierDismissible: false,
+        builder: (ctx) => AlertDialog(
+          title: const Text('Verify Email Address'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('Enter the 6-digit verification code sent to $email:'),
+              const SizedBox(height: 12),
+              TextField(
+                controller: otpCtrl,
+                keyboardType: TextInputType.number,
+                maxLength: 6,
+                decoration: const InputDecoration(
+                  labelText: '6-Digit Code',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx),
+              child: const Text('Cancel'),
+            ),
+            ElevatedButton(
+              onPressed: () async {
+                final code = otpCtrl.text.trim();
+                if (!RegExp(r'^\d{6}$').hasMatch(code)) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('Please enter a valid 6-digit code')),
+                  );
+                  return;
+                }
+                try {
+                  await auth.verifyEmailOtp(code);
+                  if (ctx.mounted) Navigator.pop(ctx);
+                  if (mounted) {
+                    setState(() {
+                      _emailController.text = auth.user?['email'] ?? email;
+                    });
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(
+                        content: Text('Email verified and saved!'),
+                        backgroundColor: Colors.green,
+                      ),
+                    );
+                  }
+                } catch (e) {
+                  if (mounted) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      SnackBar(
+                        content: Text(e.toString().replaceAll('Exception: ', '')),
+                        backgroundColor: Colors.red,
+                      ),
+                    );
+                  }
+                }
+              },
+              child: const Text('Verify'),
+            ),
+          ],
+        ),
+      );
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(e.toString().replaceAll('Exception: ', '')),
+            backgroundColor: Colors.red,
+          ),
+        );
+      }
+    }
   }
 
   Future<void> _saveProfile() async {
@@ -345,6 +440,50 @@ class _EditProfileScreenState extends State<EditProfileScreen> {
                 border: OutlineInputBorder(),
               ),
               validator: (v) => v == null || v.trim().isEmpty ? 'Name is required' : null,
+            ),
+            const SizedBox(height: 16),
+
+            // Email Address + Verification Status
+            TextFormField(
+              controller: _emailController,
+              keyboardType: TextInputType.emailAddress,
+              autofillHints: const [AutofillHints.email],
+              decoration: InputDecoration(
+                labelText: 'Email Address',
+                prefixIcon: const Icon(Icons.email_outlined),
+                border: const OutlineInputBorder(),
+                helperText: auth.isEmailVerified &&
+                        _emailController.text.trim().toLowerCase() ==
+                            (auth.user?['email'] ?? '').toString().trim().toLowerCase()
+                    ? 'Verified email (eligible for password recovery)'
+                    : 'Verify your email to enable Forgot Password recovery',
+                suffixIcon: TextButton(
+                  onPressed: _isSaving ? null : _startEmailVerification,
+                  child: Text(
+                    auth.isEmailVerified &&
+                            _emailController.text.trim().toLowerCase() ==
+                                (auth.user?['email'] ?? '').toString().trim().toLowerCase()
+                        ? 'Verified ✓'
+                        : 'Verify Email',
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      color: auth.isEmailVerified &&
+                              _emailController.text.trim().toLowerCase() ==
+                                  (auth.user?['email'] ?? '').toString().trim().toLowerCase()
+                          ? Colors.green.shade700
+                          : AppTheme.primaryOrange,
+                    ),
+                  ),
+                ),
+              ),
+              validator: (v) {
+                final trimmed = v?.trim() ?? '';
+                if (trimmed.isNotEmpty &&
+                    !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]{2,}$').hasMatch(trimmed)) {
+                  return 'Please enter a valid email address';
+                }
+                return null;
+              },
             ),
             const SizedBox(height: 16),
 

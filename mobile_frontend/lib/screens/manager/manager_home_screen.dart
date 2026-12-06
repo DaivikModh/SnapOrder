@@ -7,6 +7,7 @@ import '../owner/manage_customers_screen.dart';
 import '../owner/orders_screen.dart';
 import '../owner/reports_screen.dart';
 import '../profile/edit_profile_screen.dart';
+import '../../widgets/missing_email_banner.dart';
 
 class ManagerHomeScreen extends StatefulWidget {
   const ManagerHomeScreen({super.key});
@@ -61,7 +62,12 @@ class _ManagerHomeScreenState extends State<ManagerHomeScreen> {
           ),
         ],
       ),
-      body: pages[_currentIndex],
+      body: Column(
+        children: [
+          const MissingEmailBanner(),
+          Expanded(child: pages[_currentIndex]),
+        ],
+      ),
       bottomNavigationBar: NavigationBar(
         selectedIndex: _currentIndex,
         onDestinationSelected: (idx) => setState(() => _currentIndex = idx),

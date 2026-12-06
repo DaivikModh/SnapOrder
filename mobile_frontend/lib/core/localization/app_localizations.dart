@@ -149,6 +149,10 @@ class AppLocalizations {
       'continue_btn': 'Continue',
       'location_permission_prompt': 'Allow Location Access',
       'location_permission_subtitle': 'Dream Thali uses your location to show available tiffin services and deliver food right to your doorstep.',
+      'email_address': 'Email Address',
+      'forgot_password': 'Forgot Password?',
+      'reset_password': 'Reset Password',
+      'verify_email': 'Verify Email',
     },
     'hi': {
       'app_title': 'ड्रीम थाली',
@@ -285,6 +289,10 @@ class AppLocalizations {
       'continue_btn': 'आगे बढ़ें',
       'location_permission_prompt': 'लोकेशन अनुमति दें',
       'location_permission_subtitle': 'स्नैપऑर्डर आपके आस-पास की टिफिन सेवाओं को दिखाने और समय पर खाना पहुंचाने के लिए लोकेशन का उपयोग करता है।',
+      'email_address': 'ईमेल पता',
+      'forgot_password': 'पासवर्ड भूल गए?',
+      'reset_password': 'पासवर्ड रीसेट करें',
+      'verify_email': 'ईमेल सत्यापित करें',
     },
     'gu': {
       'app_title': 'ડ્રીમ થાળી',
@@ -421,6 +429,10 @@ class AppLocalizations {
       'continue_btn': 'આગળ વધો',
       'location_permission_prompt': 'લોકેશન પરવાનગી આપો',
       'location_permission_subtitle': 'ડ્રીમ થાળી તમારી નજીકની ટિફિન સેવાઓ દર્શાવવા અને સમયસર ભોજન પહોંચાડવા માટે લોકેશનનો ઉપયોગ કરે છે.',
+      'email_address': 'ઇમેઇલ સરનામું',
+      'forgot_password': 'પાસવર્ડ ભૂલી ગયા?',
+      'reset_password': 'પાસવર્ડ રીસેટ કરો',
+      'verify_email': 'ઇમેઇલ ચકાસો',
     },
   };
 

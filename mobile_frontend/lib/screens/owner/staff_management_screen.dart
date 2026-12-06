@@ -31,6 +31,7 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
     final formKey = GlobalKey<FormState>();
     final nameCtrl = TextEditingController();
     final phoneCtrl = TextEditingController();
+    final emailCtrl = TextEditingController();
     final passCtrl = TextEditingController();
     String selectedRole = 'rider';
 
@@ -56,6 +57,20 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                     keyboardType: TextInputType.phone,
                     decoration: const InputDecoration(labelText: 'Phone Number (Login ID)', prefixIcon: Icon(Icons.phone)),
                     validator: (v) => v == null || v.trim().length < 10 ? 'Valid 10-digit phone required' : null,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: emailCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(labelText: 'Email Address', prefixIcon: Icon(Icons.email_outlined)),
+                    validator: (v) {
+                      final trimmed = v?.trim() ?? '';
+                      if (trimmed.isEmpty) return 'Email address required';
+                      if (!RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]{2,}$').hasMatch(trimmed)) {
+                        return 'Enter a valid email address';
+                      }
+                      return null;
+                    },
                   ),
                   const SizedBox(height: 12),
                   TextFormField(
@@ -101,6 +116,7 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                   await owner.createStaff(
                     name: nameCtrl.text.trim(),
                     phone: phoneCtrl.text.trim(),
+                    email: emailCtrl.text.trim().toLowerCase(),
                     password: passCtrl.text,
                     role: selectedRole,
                   );
@@ -126,7 +142,10 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
   }
 
   void _showEditStaffDialog(Map<String, dynamic> staff) {
+    final formKey = GlobalKey<FormState>();
     final nameCtrl = TextEditingController(text: staff['name'] ?? '');
+    final phoneCtrl = TextEditingController(text: staff['phone'] ?? '');
+    final emailCtrl = TextEditingController(text: staff['email'] ?? '');
     String selectedRole = staff['role'] ?? 'rider';
 
     showDialog(
@@ -134,38 +153,68 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
       builder: (ctx) => StatefulBuilder(
         builder: (ctx, setDialogState) => AlertDialog(
           title: const Text('Edit Staff Member'),
-          content: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextFormField(
-                controller: nameCtrl,
-                decoration: const InputDecoration(labelText: 'Staff Name'),
-              ),
-              const SizedBox(height: 16),
-              DropdownButtonFormField<String>(
-                value: selectedRole,
-                decoration: const InputDecoration(labelText: 'Role'),
-                items: const [
-                  DropdownMenuItem(value: 'rider', child: Text('Rider')),
-                  DropdownMenuItem(value: 'manager', child: Text('Manager')),
+          content: SingleChildScrollView(
+            child: Form(
+              key: formKey,
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  TextFormField(
+                    controller: nameCtrl,
+                    decoration: const InputDecoration(labelText: 'Staff Name', prefixIcon: Icon(Icons.person)),
+                    validator: (v) => v == null || v.trim().isEmpty ? 'Name required' : null,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: phoneCtrl,
+                    keyboardType: TextInputType.phone,
+                    decoration: const InputDecoration(labelText: 'Phone Number (Login ID)', prefixIcon: Icon(Icons.phone)),
+                    validator: (v) => v == null || v.trim().length < 10 ? 'Valid phone required' : null,
+                  ),
+                  const SizedBox(height: 12),
+                  TextFormField(
+                    controller: emailCtrl,
+                    keyboardType: TextInputType.emailAddress,
+                    decoration: const InputDecoration(labelText: 'Email Address', prefixIcon: Icon(Icons.email_outlined)),
+                    validator: (v) {
+                      final trimmed = v?.trim() ?? '';
+                      if (trimmed.isNotEmpty &&
+                          !RegExp(r'^[^\s@]+@[^\s@]+\.[^\s@]{2,}$').hasMatch(trimmed)) {
+                        return 'Enter a valid email address';
+                      }
+                      return null;
+                    },
+                  ),
+                  const SizedBox(height: 16),
+                  DropdownButtonFormField<String>(
+                    value: selectedRole,
+                    decoration: const InputDecoration(labelText: 'Role', prefixIcon: Icon(Icons.badge)),
+                    items: const [
+                      DropdownMenuItem(value: 'rider', child: Text('Rider')),
+                      DropdownMenuItem(value: 'manager', child: Text('Manager')),
+                    ],
+                    onChanged: (val) {
+                      if (val != null) setDialogState(() => selectedRole = val);
+                    },
+                  ),
                 ],
-                onChanged: (val) {
-                  if (val != null) setDialogState(() => selectedRole = val);
-                },
               ),
-            ],
+            ),
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
             ElevatedButton(
               style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primaryOrange),
               onPressed: () async {
+                if (!formKey.currentState!.validate()) return;
                 Navigator.pop(ctx);
                 try {
                   final owner = Provider.of<OwnerProvider>(context, listen: false);
                   await owner.updateStaff(
                     staff['id'],
                     name: nameCtrl.text.trim(),
+                    phone: phoneCtrl.text.trim(),
+                    email: emailCtrl.text.trim().isNotEmpty ? emailCtrl.text.trim().toLowerCase() : null,
                     role: selectedRole,
                   );
                   if (mounted) {
@@ -176,7 +225,7 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                 } catch (e) {
                   if (mounted) {
                     ScaffoldMessenger.of(context).showSnackBar(
-                      SnackBar(content: Text('Error: $e'), backgroundColor: Colors.red),
+                      SnackBar(content: Text('Error: ${e.toString().replaceAll("Exception: ", "")}'), backgroundColor: Colors.red),
                     );
                   }
                 }
@@ -185,6 +234,77 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
             ),
           ],
         ),
+      ),
+    );
+  }
+
+  void _showResetStaffPasswordDialog(Map<String, dynamic> staff) {
+    final formKey = GlobalKey<FormState>();
+    final newPassCtrl = TextEditingController();
+    final confirmPassCtrl = TextEditingController();
+
+    showDialog(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('Reset Password: ${staff['name']}'),
+        content: Form(
+          key: formKey,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Text(
+                'Enter a new password for this staff member. Their active sessions will be signed out.',
+                style: TextStyle(fontSize: 12, color: Colors.black54),
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: newPassCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'New Password', prefixIcon: Icon(Icons.lock_outline)),
+                validator: (v) => v == null || v.length < 6 ? 'Min 6 characters' : null,
+              ),
+              const SizedBox(height: 12),
+              TextFormField(
+                controller: confirmPassCtrl,
+                obscureText: true,
+                decoration: const InputDecoration(labelText: 'Confirm New Password', prefixIcon: Icon(Icons.lock_outline)),
+                validator: (v) => v != newPassCtrl.text ? 'Passwords do not match' : null,
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Cancel')),
+          ElevatedButton(
+            style: ElevatedButton.styleFrom(backgroundColor: AppTheme.primaryOrange),
+            onPressed: () async {
+              if (!formKey.currentState!.validate()) return;
+              Navigator.pop(ctx);
+              try {
+                final owner = Provider.of<OwnerProvider>(context, listen: false);
+                await owner.resetStaffPassword(staff['id'], newPassCtrl.text);
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(
+                      content: Text('Staff password reset successfully'),
+                      backgroundColor: Colors.green,
+                    ),
+                  );
+                }
+              } catch (e) {
+                if (mounted) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    SnackBar(
+                      content: Text('Error: ${e.toString().replaceAll("Exception: ", "")}'),
+                      backgroundColor: Colors.red,
+                    ),
+                  );
+                }
+              }
+            },
+            child: const Text('Reset Password', style: TextStyle(color: Colors.white)),
+          ),
+        ],
       ),
     );
   }
@@ -320,7 +440,7 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                           ],
                         ),
                         subtitle: Text(
-                          'Phone: ${s['phone'] ?? ''} • Status: ${isActive ? 'Active' : 'Inactive'}',
+                          'Phone: ${s['phone'] ?? ''}${s['email'] != null ? ' • ${s['email']}' : ''}\nStatus: ${isActive ? 'Active' : 'Inactive'}',
                           style: TextStyle(
                             color: isActive ? Colors.grey.shade700 : Colors.red.shade700,
                             fontSize: 12,
@@ -331,8 +451,13 @@ class _StaffManagementScreenState extends State<StaffManagementScreen> {
                           children: [
                             IconButton(
                               icon: const Icon(Icons.edit, size: 20),
-                              tooltip: 'Edit',
+                              tooltip: 'Edit Staff',
                               onPressed: () => _showEditStaffDialog(s),
+                            ),
+                            IconButton(
+                              icon: const Icon(Icons.lock_reset, size: 20, color: AppTheme.primaryOrange),
+                              tooltip: 'Reset Password',
+                              onPressed: () => _showResetStaffPasswordDialog(s),
                             ),
                             IconButton(
                               icon: Icon(

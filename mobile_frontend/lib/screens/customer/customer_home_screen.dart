@@ -7,6 +7,7 @@ import '../../core/services/location_service.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/customer_provider.dart';
 import '../../widgets/active_order_banner.dart';
+import '../../widgets/missing_email_banner.dart';
 import '../../core/widgets/initials_avatar.dart';
 import '../auth/login_screen.dart';
 import '../profile/edit_profile_screen.dart';
@@ -126,7 +127,12 @@ class _CustomerHomeScreenState extends State<CustomerHomeScreen> {
           ),
         ],
       ),
-      body: pages[_currentIndex],
+      body: Column(
+        children: [
+          const MissingEmailBanner(),
+          Expanded(child: pages[_currentIndex]),
+        ],
+      ),
       bottomNavigationBar: Column(
         mainAxisSize: MainAxisSize.min,
         children: [

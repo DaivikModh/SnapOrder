@@ -37,6 +37,10 @@ class ApiConstants {
   static const String me = '/auth/me';
   static const String updateProfile = '/auth/profile';
   static const String profileAvatar = '/auth/profile/avatar';
+  static const String forgotPassword = '/auth/forgot-password';
+  static const String resetPassword = '/auth/reset-password';
+  static const String emailSendOtp = '/auth/email/send-otp';
+  static const String emailVerifyOtp = '/auth/email/verify-otp';
 
   // Admin endpoints
   static const String adminRestaurants = '/admin/restaurants';

@@ -5,6 +5,7 @@ import '../../core/theme/app_theme.dart';
 import '../../providers/auth_provider.dart';
 import '../../providers/owner_provider.dart';
 import '../profile/edit_profile_screen.dart';
+import '../../widgets/missing_email_banner.dart';
 
 class RiderHomeScreen extends StatefulWidget {
   const RiderHomeScreen({super.key});
@@ -57,6 +58,15 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
     }
   }
 
+  Future<void> _callCustomer(String phone) async {
+    final ok = await ExternalLaunchService.launchDialer(phone);
+    if (!ok && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Could not open phone dialer')),
+      );
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final auth = Provider.of<AuthProvider>(context);
@@ -100,6 +110,7 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
       ),
       body: Column(
         children: [
+          const MissingEmailBanner(),
           // Filter Tabs
           Container(
             padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
@@ -241,6 +252,12 @@ class _RiderHomeScreenState extends State<RiderHomeScreen> {
                                           tooltip: hasGps ? 'Navigate (Order GPS)' : 'Navigate (Address Map)',
                                           onPressed: () => _openMap(o),
                                         ),
+                                        if (customerPhone.isNotEmpty)
+                                          IconButton(
+                                            icon: const Icon(Icons.call, color: Colors.green),
+                                            tooltip: 'Call Customer',
+                                            onPressed: () => _callCustomer(customerPhone),
+                                          ),
                                       ],
                                     ),
                                     if (hasGps)

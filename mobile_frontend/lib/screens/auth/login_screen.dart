@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:provider/provider.dart';
 import '../../core/localization/app_localizations.dart';
 import '../../core/services/location_service.dart';
@@ -6,7 +7,10 @@ import '../../core/theme/app_theme.dart';
 import '../../providers/auth_provider.dart';
 import '../admin/admin_home_screen.dart';
 import '../customer/customer_home_screen.dart';
+import '../manager/manager_home_screen.dart';
 import '../owner/owner_home_screen.dart';
+import '../rider/rider_home_screen.dart';
+import 'forgot_password_screen.dart';
 import 'register_customer_screen.dart';
 import 'register_owner_screen.dart';
 
@@ -49,12 +53,19 @@ class _LoginScreenState extends State<LoginScreen> {
 
     try {
       await auth.login(_phoneController.text.trim(), _passwordController.text);
+      TextInput.finishAutofillContext();
       if (!mounted) return;
 
       Widget destination;
       switch (auth.role) {
         case 'owner':
           destination = const OwnerHomeScreen();
+          break;
+        case 'manager':
+          destination = const ManagerHomeScreen();
+          break;
+        case 'rider':
+          destination = const RiderHomeScreen();
           break;
         case 'admin':
           destination = const AdminHomeScreen();
@@ -159,43 +170,72 @@ class _LoginScreenState extends State<LoginScreen> {
                   ),
                   const SizedBox(height: 32),
 
-                  // Phone Input
-                  TextFormField(
-                    controller: _phoneController,
-                    keyboardType: TextInputType.phone,
-                    decoration: InputDecoration(
-                      labelText: l10n.translate('phone'),
-                      prefixIcon: const Icon(Icons.phone_android_rounded),
+                  // Phone & Password Autofill Group (Google Password Manager / Device Autofill)
+                  AutofillGroup(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        TextFormField(
+                          controller: _phoneController,
+                          keyboardType: TextInputType.phone,
+                          textInputAction: TextInputAction.next,
+                          autofillHints: const [
+                            AutofillHints.telephoneNumber,
+                            AutofillHints.username,
+                          ],
+                          decoration: InputDecoration(
+                            labelText: l10n.translate('phone'),
+                            prefixIcon: const Icon(Icons.phone_android_rounded),
+                          ),
+                          validator: (v) => (v == null || v.trim().isEmpty)
+                              ? 'Please enter phone number'
+                              : null,
+                        ),
+                        const SizedBox(height: 16),
+                        TextFormField(
+                          controller: _passwordController,
+                          obscureText: _obscurePassword,
+                          textInputAction: TextInputAction.done,
+                          autofillHints: const [AutofillHints.password],
+                          onFieldSubmitted: (_) => _handleLogin(),
+                          decoration: InputDecoration(
+                            labelText: l10n.translate('password'),
+                            prefixIcon: const Icon(Icons.lock_outline_rounded),
+                            suffixIcon: IconButton(
+                              icon: Icon(_obscurePassword
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined),
+                              onPressed: () {
+                                setState(() {
+                                  _obscurePassword = !_obscurePassword;
+                                });
+                              },
+                            ),
+                          ),
+                          validator: (v) => (v == null || v.isEmpty)
+                              ? 'Please enter password'
+                              : null,
+                        ),
+                      ],
                     ),
-                    validator: (v) => (v == null || v.trim().isEmpty)
-                        ? 'Please enter phone number'
-                        : null,
                   ),
-                  const SizedBox(height: 16),
-
-                  // Password Input
-                  TextFormField(
-                    controller: _passwordController,
-                    obscureText: _obscurePassword,
-                    decoration: InputDecoration(
-                      labelText: l10n.translate('password'),
-                      prefixIcon: const Icon(Icons.lock_outline_rounded),
-                      suffixIcon: IconButton(
-                        icon: Icon(_obscurePassword
-                            ? Icons.visibility_off_outlined
-                            : Icons.visibility_outlined),
-                        onPressed: () {
-                          setState(() {
-                            _obscurePassword = !_obscurePassword;
-                          });
-                        },
-                      ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (_) => ForgotPasswordScreen(
+                              initialIdentifier: _phoneController.text.trim(),
+                            ),
+                          ),
+                        );
+                      },
+                      child: const Text('Forgot Password?'),
                     ),
-                    validator: (v) => (v == null || v.isEmpty)
-                        ? 'Please enter password'
-                        : null,
                   ),
-                  const SizedBox(height: 24),
+                  const SizedBox(height: 12),
 
                   // Submit button
                   ElevatedButton(
