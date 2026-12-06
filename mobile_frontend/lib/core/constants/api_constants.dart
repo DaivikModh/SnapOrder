@@ -1,6 +1,6 @@
 class ApiConstants {
-  // Local backend for testing (previously: https://api-snaporder.onrender.com)
-  static const String defaultHost = 'http://localhost:3000';
+  // Production backend hosted on Render
+  static const String defaultHost = 'https://api-snaporder.onrender.com';
   static const String defaultBaseUrl = '$defaultHost/api';
 
   // Configurable base URL: Defaults to Render production backend.
