@@ -78,7 +78,7 @@ async function handleTestEmail(req, res) {
   if (!mailConfig.configured) {
     return res.status(503).json({
       success: false,
-      message: "Mail service is not configured on the server (check MAIL_USER, MAIL_PASSWORD, MAIL_FROM_ADDRESS).",
+      message: "Mail service is not configured on the server (check RESEND_API_KEY and MAIL_FROM).",
       mailConfig,
     });
   }
@@ -86,11 +86,11 @@ async function handleTestEmail(req, res) {
   try {
     const info = await MailService.sendMail({
       to,
-      subject: "Dream Thali — SMTP Test Email",
-      text: `Hello!\n\nThis is a test email from the Dream Thali backend sent at ${new Date().toISOString()} to verify SMTP email delivery.\n\n— Dream Thali`,
+      subject: "Dream Thali — Resend Email Test",
+      text: `Hello!\n\nThis is a test email from the Dream Thali backend sent at ${new Date().toISOString()} via Resend API.\n\n— Dream Thali`,
       html: `<div style="font-family: Arial, sans-serif; max-width: 520px; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
-        <h2 style="color: #FF6B2C; margin-top: 0;">Dream Thali SMTP Test</h2>
-        <p>Your backend email configuration is working!</p>
+        <h2 style="color: #FF6B2C; margin-top: 0;">Dream Thali Resend Email Test</h2>
+        <p>Your backend Resend email configuration is working!</p>
         <p style="font-size: 13px; color: #666;">Sent at: ${new Date().toISOString()}</p>
       </div>`,
     });
@@ -103,12 +103,11 @@ async function handleTestEmail(req, res) {
       mailConfig,
     });
   } catch (err) {
-    console.error("Test email delivery failed:", err);
+    console.error("Test email delivery failed:", err.message);
     return res.status(502).json({
       success: false,
       message: "Failed to send test email",
       error: err.message,
-      code: err.code || null,
       mailConfig,
     });
   }

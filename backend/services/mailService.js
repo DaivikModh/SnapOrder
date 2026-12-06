@@ -1,4 +1,4 @@
-const nodemailer = require("nodemailer");
+const { Resend } = require("resend");
 
 let customTransportOverride = null;
 
@@ -7,49 +7,43 @@ function isPlaceholder(val) {
   const lower = String(val).trim().toLowerCase();
   return (
     !lower ||
+    lower.includes("re_your_api_key_here") ||
+    lower.includes("your-verified-domain") ||
     lower.includes("your_email") ||
-    lower.includes("your_app_password") ||
-    lower.includes("your_email_app_password")
+    lower.includes("your_app_password")
   );
 }
 
-function getMailConfig() {
-  const host = process.env.MAIL_HOST || "smtp.gmail.com";
-  const port = parseInt(process.env.MAIL_PORT || "587", 10);
-  const secure = process.env.MAIL_SECURE === "true" || port === 465;
-  const user = process.env.MAIL_USER || process.env.EMAIL_USER || "";
-  const pass = process.env.MAIL_PASSWORD || process.env.EMAIL_PASS || "";
-  const fromName = process.env.MAIL_FROM_NAME || "Dream Thali";
-  const fromAddress = process.env.MAIL_FROM_ADDRESS || user;
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
 
-  return { host, port, secure, user, pass, fromName, fromAddress };
+function getMailConfig() {
+  const apiKey = String(process.env.RESEND_API_KEY || "").trim();
+  const from = String(process.env.MAIL_FROM || "").trim();
+  return { apiKey, from };
 }
 
 function isConfigured() {
   if (customTransportOverride) return true;
   const cfg = getMailConfig();
-  return !isPlaceholder(cfg.user) && !isPlaceholder(cfg.pass) && !isPlaceholder(cfg.fromAddress);
+  return !isPlaceholder(cfg.apiKey) && !isPlaceholder(cfg.from);
 }
 
-function createTransport() {
-  if (customTransportOverride) return customTransportOverride;
+function getDiagnosticSummary() {
   const cfg = getMailConfig();
-  if (!isConfigured()) {
-    throw new Error("Email service is not configured on the server.");
-  }
-  return nodemailer.createTransport({
-    host: cfg.host,
-    port: cfg.port,
-    secure: cfg.secure,
-    family: 4,
-    connectionTimeout: 10000,
-    greetingTimeout: 10000,
-    socketTimeout: 15000,
-    auth: {
-      user: cfg.user,
-      pass: cfg.pass,
-    },
-  });
+  return {
+    provider: "resend",
+    configured: isConfigured(),
+    apiKeyConfigured: !isPlaceholder(cfg.apiKey),
+    fromConfigured: !isPlaceholder(cfg.from),
+    from: isPlaceholder(cfg.from) ? null : cfg.from,
+  };
 }
 
 function getRecoveryPageUrl() {
@@ -58,14 +52,58 @@ function getRecoveryPageUrl() {
 }
 
 async function sendMail({ to, subject, text, html }) {
+  const recipient = String(to || "").trim();
+  if (!recipient || !/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(recipient)) {
+    throw new Error("Invalid recipient email address.");
+  }
+
   const cfg = getMailConfig();
-  const transport = createTransport();
-  const from = `"${cfg.fromName}" <${cfg.fromAddress || "noreply@dreamthali.com"}>`;
-  return transport.sendMail({ from, to, subject, text, html });
+  const fromAddress = cfg.from || "Dream Thali <noreply@dreamthali.com>";
+
+  if (customTransportOverride) {
+    return customTransportOverride.sendMail({
+      from: fromAddress,
+      to: recipient,
+      subject,
+      text,
+      html,
+    });
+  }
+
+  if (isPlaceholder(cfg.apiKey)) {
+    throw new Error("Resend API key is not configured on the server.");
+  }
+  if (isPlaceholder(cfg.from)) {
+    throw new Error("Sender email address (MAIL_FROM) is not configured on the server.");
+  }
+
+  const resend = new Resend(cfg.apiKey);
+  const { data, error } = await resend.emails.send({
+    from: cfg.from,
+    to: recipient,
+    subject,
+    text,
+    html,
+  });
+
+  if (error || !data || !data.id) {
+    const errMsg = error?.message || "Resend email delivery failed.";
+    console.error("Resend API delivery error:", {
+      name: error?.name || "ResendError",
+      statusCode: error?.statusCode || null,
+      message: errMsg,
+    });
+    const err = new Error(errMsg);
+    err.code = error?.name || "RESEND_ERROR";
+    throw err;
+  }
+
+  return { messageId: data.id, data };
 }
 
 async function sendPasswordResetOtp({ to, userName, otp, expiryMinutes = 10 }) {
   const safeName = userName || "User";
+  const htmlName = escapeHtml(safeName);
   const recoveryUrl = getRecoveryPageUrl();
 
   const subject = "Dream Thali — Password Reset Verification Code";
@@ -85,10 +123,10 @@ async function sendPasswordResetOtp({ to, userName, otp, expiryMinutes = 10 }) {
   ].join("\n");
 
   const html = `
-    <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #eee; border-radius: 12px; color: #222;">
+    <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #eee; border-radius: 12px; color: #222; background: #ffffff;">
       <h2 style="color: #FF6B2C; margin-top: 0;">Dream Thali Password Reset</h2>
-      <p>Hello ${safeName},</p>
-      <p>Use the verification code below to reset your Dream Thali password. This code expires in <strong>${expiryMinutes} minutes</strong>.</p>
+      <p>Hello ${htmlName},</p>
+      <p>Use the 6-digit verification code below to reset your Dream Thali password. This code expires in <strong>${expiryMinutes} minutes</strong>.</p>
       <div style="background: #FFF4EE; border: 1px dashed #FF6B2C; border-radius: 10px; padding: 18px; text-align: center; margin: 20px 0;">
         <div style="font-size: 12px; color: #666; margin-bottom: 6px;">Tap and hold or select code to copy</div>
         <div style="font-family: 'Courier New', monospace; font-size: 32px; font-weight: bold; letter-spacing: 6px; color: #111; user-select: all; -webkit-user-select: all;">${otp}</div>
@@ -107,6 +145,7 @@ async function sendPasswordResetOtp({ to, userName, otp, expiryMinutes = 10 }) {
 
 async function sendEmailVerificationOtp({ to, userName, otp, expiryMinutes = 10 }) {
   const safeName = userName || "User";
+  const htmlName = escapeHtml(safeName);
   const subject = "Dream Thali — Verify Your Email Address";
   const text = [
     `Hello ${safeName},`,
@@ -118,30 +157,21 @@ async function sendEmailVerificationOtp({ to, userName, otp, expiryMinutes = 10 
   ].join("\n");
 
   const html = `
-    <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #eee; border-radius: 12px; color: #222;">
+    <div style="font-family: Arial, sans-serif; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #eee; border-radius: 12px; color: #222; background: #ffffff;">
       <h2 style="color: #FF6B2C; margin-top: 0;">Verify Your Dream Thali Email</h2>
-      <p>Hello ${safeName},</p>
+      <p>Hello ${htmlName},</p>
       <p>Enter the 6-digit code below in the Dream Thali app to verify your email address. It expires in <strong>${expiryMinutes} minutes</strong>.</p>
       <div style="background: #FFF4EE; border: 1px dashed #FF6B2C; border-radius: 10px; padding: 18px; text-align: center; margin: 20px 0;">
+        <div style="font-size: 12px; color: #666; margin-bottom: 6px;">Tap and hold or select code to copy</div>
         <div style="font-family: 'Courier New', monospace; font-size: 32px; font-weight: bold; letter-spacing: 6px; color: #111; user-select: all; -webkit-user-select: all;">${otp}</div>
       </div>
       <p style="font-size: 13px; color: #666;">If you did not request this, you can safely ignore this email.</p>
+      <hr style="border: none; border-top: 1px solid #eee; margin: 20px 0;" />
+      <p style="font-size: 12px; color: #999; margin-bottom: 0;">Dream Thali • Multi-Restaurant Tiffin Platform</p>
     </div>
   `;
 
   return sendMail({ to, subject, text, html });
-}
-
-function getDiagnosticSummary() {
-  const cfg = getMailConfig();
-  return {
-    configured: isConfigured(),
-    host: cfg.host,
-    port: cfg.port,
-    secure: cfg.secure,
-    fromName: cfg.fromName,
-    fromAddress: isPlaceholder(cfg.fromAddress) ? null : cfg.fromAddress,
-  };
 }
 
 function setTestTransport(transport) {

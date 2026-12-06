@@ -654,8 +654,8 @@ const AuthController = {
         );
         console.error("sendEmailVerificationOtp mail error:", mailErr.code || "", mailErr.message);
         const detail = !MailService.isConfigured()
-          ? "Server mail environment variables (MAIL_USER / MAIL_PASSWORD) are not configured."
-          : `Unable to send verification email right now (${mailErr.code || "SMTP_ERROR"}). Please check server mail configuration.`;
+          ? "Email service is not configured on the server (RESEND_API_KEY / MAIL_FROM)."
+          : "Unable to send verification email right now. Please try again later.";
         return res.status(503).json({
           success: false,
           message: detail,
