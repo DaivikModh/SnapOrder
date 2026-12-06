@@ -116,6 +116,13 @@ async function handleTestEmail(req, res) {
 
 app.get("/api/test-email", handleTestEmail);
 app.get("/api/health/test-email", handleTestEmail);
+app.get("/api/health/mail", (req, res) => {
+  const mailConfig = MailService.getDiagnosticSummary();
+  res.status(mailConfig.configured ? 200 : 503).json({
+    success: mailConfig.configured,
+    mailConfig,
+  });
+});
 
 // Public recovery helper page (no OTP in URL)
 app.get("/recovery", (req, res) => {

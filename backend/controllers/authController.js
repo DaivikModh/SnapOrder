@@ -652,10 +652,13 @@ const AuthController = {
            WHERE id = $1`,
           [req.user.id]
         );
-        console.error("sendEmailVerificationOtp mail error:", mailErr.message);
+        console.error("sendEmailVerificationOtp mail error:", mailErr.code || "", mailErr.message);
+        const detail = !MailService.isConfigured()
+          ? "Server mail environment variables (MAIL_USER / MAIL_PASSWORD) are not configured."
+          : `Unable to send verification email right now (${mailErr.code || "SMTP_ERROR"}). Please check server mail configuration.`;
         return res.status(503).json({
           success: false,
-          message: "Unable to send verification email right now. Please check server mail configuration.",
+          message: detail,
         });
       }
 
