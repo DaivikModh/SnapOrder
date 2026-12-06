@@ -41,6 +41,9 @@ function createTransport() {
     host: cfg.host,
     port: cfg.port,
     secure: cfg.secure,
+    connectionTimeout: 10000,
+    greetingTimeout: 10000,
+    socketTimeout: 15000,
     auth: {
       user: cfg.user,
       pass: cfg.pass,

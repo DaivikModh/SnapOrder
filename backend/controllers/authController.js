@@ -647,7 +647,8 @@ const AuthController = {
            SET email_verification_pending_email = NULL,
                email_verification_otp_hash = NULL,
                email_verification_otp_expires_at = NULL,
-               email_verification_otp_attempts = 0
+               email_verification_otp_attempts = 0,
+               email_verification_last_sent_at = NULL
            WHERE id = $1`,
           [req.user.id]
         );
