@@ -78,7 +78,7 @@ async function handleTestEmail(req, res) {
   if (!mailConfig.configured) {
     return res.status(503).json({
       success: false,
-      message: "Mail service is not configured on the server (check RESEND_API_KEY and MAIL_FROM).",
+      message: "Mail service is not configured on the server (check GMAIL_USER and GOOGLE_* OAuth variables).",
       mailConfig,
     });
   }
@@ -86,11 +86,11 @@ async function handleTestEmail(req, res) {
   try {
     const info = await MailService.sendMail({
       to,
-      subject: "Dream Thali — Resend Email Test",
-      text: `Hello!\n\nThis is a test email from the Dream Thali backend sent at ${new Date().toISOString()} via Resend API.\n\n— Dream Thali`,
+      subject: "Dream Thali — Gmail API Test Email",
+      text: `Hello!\n\nThis is a test email from the Dream Thali backend sent at ${new Date().toISOString()} via Gmail API (OAuth 2.0 over HTTPS).\n\n— Dream Thali`,
       html: `<div style="font-family: Arial, sans-serif; max-width: 520px; padding: 20px; border: 1px solid #eee; border-radius: 10px;">
-        <h2 style="color: #FF6B2C; margin-top: 0;">Dream Thali Resend Email Test</h2>
-        <p>Your backend Resend email configuration is working!</p>
+        <h2 style="color: #FF6B2C; margin-top: 0;">Dream Thali Gmail API Test</h2>
+        <p>Your backend Gmail API OAuth 2.0 email configuration is working!</p>
         <p style="font-size: 13px; color: #666;">Sent at: ${new Date().toISOString()}</p>
       </div>`,
     });

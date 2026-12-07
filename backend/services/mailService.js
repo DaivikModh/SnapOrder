@@ -1,4 +1,4 @@
-const { Resend } = require("resend");
+const { google } = require("googleapis");
 
 let customTransportOverride = null;
 
@@ -7,10 +7,10 @@ function isPlaceholder(val) {
   const lower = String(val).trim().toLowerCase();
   return (
     !lower ||
-    lower.includes("re_your_api_key_here") ||
-    lower.includes("your-verified-domain") ||
+    lower.includes("your_google_") ||
     lower.includes("your_email") ||
-    lower.includes("your_app_password")
+    lower.includes("your_app_password") ||
+    lower.includes("re_your_api_key_here")
   );
 }
 
@@ -24,31 +24,79 @@ function escapeHtml(str) {
 }
 
 function getMailConfig() {
-  const apiKey = String(process.env.RESEND_API_KEY || "").trim();
-  const from = String(process.env.MAIL_FROM || "").trim();
-  return { apiKey, from };
+  return {
+    gmailUser: String(process.env.GMAIL_USER || "").trim(),
+    clientId: String(process.env.GOOGLE_CLIENT_ID || "").trim(),
+    clientSecret: String(process.env.GOOGLE_CLIENT_SECRET || "").trim(),
+    redirectUri: String(process.env.GOOGLE_REDIRECT_URI || "").trim(),
+    refreshToken: String(process.env.GOOGLE_REFRESH_TOKEN || "").trim(),
+  };
 }
 
 function isConfigured() {
   if (customTransportOverride) return true;
   const cfg = getMailConfig();
-  return !isPlaceholder(cfg.apiKey) && !isPlaceholder(cfg.from);
+  return (
+    !isPlaceholder(cfg.gmailUser) &&
+    !isPlaceholder(cfg.clientId) &&
+    !isPlaceholder(cfg.clientSecret) &&
+    !isPlaceholder(cfg.refreshToken)
+  );
 }
 
 function getDiagnosticSummary() {
   const cfg = getMailConfig();
   return {
-    provider: "resend",
+    provider: "gmail_api",
     configured: isConfigured(),
-    apiKeyConfigured: !isPlaceholder(cfg.apiKey),
-    fromConfigured: !isPlaceholder(cfg.from),
-    from: isPlaceholder(cfg.from) ? null : cfg.from,
+    gmailUser: isPlaceholder(cfg.gmailUser) ? null : cfg.gmailUser,
+    clientIdConfigured: !isPlaceholder(cfg.clientId),
+    clientSecretConfigured: !isPlaceholder(cfg.clientSecret),
+    redirectUriConfigured: !isPlaceholder(cfg.redirectUri),
+    refreshTokenConfigured: !isPlaceholder(cfg.refreshToken),
   };
 }
 
 function getRecoveryPageUrl() {
   const base = (process.env.APP_PUBLIC_URL || "https://api-snaporder.onrender.com").replace(/\/+$/, "");
   return `${base}/recovery`;
+}
+
+function encodeBase64Url(str) {
+  return Buffer.from(str, "utf8")
+    .toString("base64")
+    .replace(/\+/g, "-")
+    .replace(/\//g, "_")
+    .replace(/=+$/, "");
+}
+
+function buildRawMimeMessage({ from, to, subject, text, html }) {
+  const boundary = `----=_DreamThali_${Date.now()}_${Math.random().toString(36).slice(2)}`;
+  const encodedSubject = `=?UTF-8?B?${Buffer.from(String(subject || ""), "utf8").toString("base64")}?=`;
+
+  const lines = [
+    `From: ${from}`,
+    `To: ${to}`,
+    `Subject: ${encodedSubject}`,
+    "MIME-Version: 1.0",
+    `Content-Type: multipart/alternative; boundary="${boundary}"`,
+    "",
+    `--${boundary}`,
+    'Content-Type: text/plain; charset="UTF-8"',
+    "Content-Transfer-Encoding: 7bit",
+    "",
+    text || "",
+    "",
+    `--${boundary}`,
+    'Content-Type: text/html; charset="UTF-8"',
+    "Content-Transfer-Encoding: 7bit",
+    "",
+    html || text || "",
+    "",
+    `--${boundary}--`,
+  ];
+
+  return encodeBase64Url(lines.join("\r\n"));
 }
 
 async function sendMail({ to, subject, text, html }) {
@@ -58,11 +106,12 @@ async function sendMail({ to, subject, text, html }) {
   }
 
   const cfg = getMailConfig();
-  const fromAddress = cfg.from || "Dream Thali <noreply@dreamthali.com>";
+  const fromEmail = !isPlaceholder(cfg.gmailUser) ? cfg.gmailUser : "dreamthali.info@gmail.com";
+  const fromHeader = `"Dream Thali" <${fromEmail}>`;
 
   if (customTransportOverride) {
     return customTransportOverride.sendMail({
-      from: fromAddress,
+      from: fromHeader,
       to: recipient,
       subject,
       text,
@@ -70,35 +119,71 @@ async function sendMail({ to, subject, text, html }) {
     });
   }
 
-  if (isPlaceholder(cfg.apiKey)) {
-    throw new Error("Resend API key is not configured on the server.");
+  if (isPlaceholder(cfg.gmailUser)) {
+    throw new Error("GMAIL_USER is missing or not configured on the server.");
   }
-  if (isPlaceholder(cfg.from)) {
-    throw new Error("Sender email address (MAIL_FROM) is not configured on the server.");
+  if (isPlaceholder(cfg.clientId)) {
+    throw new Error("GOOGLE_CLIENT_ID is missing or not configured on the server.");
+  }
+  if (isPlaceholder(cfg.clientSecret)) {
+    throw new Error("GOOGLE_CLIENT_SECRET is missing or not configured on the server.");
+  }
+  if (isPlaceholder(cfg.refreshToken)) {
+    throw new Error("GOOGLE_REFRESH_TOKEN is missing or not configured on the server.");
   }
 
-  const resend = new Resend(cfg.apiKey);
-  const { data, error } = await resend.emails.send({
-    from: cfg.from,
+  const oauth2Client = new google.auth.OAuth2(
+    cfg.clientId,
+    cfg.clientSecret,
+    !isPlaceholder(cfg.redirectUri) ? cfg.redirectUri : undefined
+  );
+  oauth2Client.setCredentials({
+    refresh_token: cfg.refreshToken,
+  });
+
+  const gmail = google.gmail({ version: "v1", auth: oauth2Client });
+  const raw = buildRawMimeMessage({
+    from: fromHeader,
     to: recipient,
     subject,
     text,
     html,
   });
 
-  if (error || !data || !data.id) {
-    const errMsg = error?.message || "Resend email delivery failed.";
-    console.error("Resend API delivery error:", {
-      name: error?.name || "ResendError",
-      statusCode: error?.statusCode || null,
-      message: errMsg,
+  try {
+    const response = await gmail.users.messages.send({
+      userId: "me",
+      requestBody: { raw },
     });
-    const err = new Error(errMsg);
-    err.code = error?.name || "RESEND_ERROR";
-    throw err;
-  }
 
-  return { messageId: data.id, data };
+    const messageId = response?.data?.id;
+    if (!messageId) {
+      throw new Error("Gmail API did not return a message ID.");
+    }
+
+    return { messageId, data: response.data };
+  } catch (err) {
+    const status = err?.code || err?.response?.status || null;
+    const apiError = err?.response?.data?.error;
+    const errorCode =
+      typeof apiError === "string"
+        ? apiError
+        : apiError?.status || err?.errors?.[0]?.reason || "GMAIL_API_ERROR";
+
+    console.error("Gmail API delivery error:", {
+      status,
+      errorCode,
+      message: err?.message || "Unknown Gmail API error",
+    });
+
+    const wrapped = new Error(
+      errorCode === "invalid_grant"
+        ? "Google OAuth refresh token is invalid or expired. Please re-authorize Gmail API."
+        : err?.message || "Failed to send email via Gmail API."
+    );
+    wrapped.code = errorCode;
+    throw wrapped;
+  }
 }
 
 async function sendPasswordResetOtp({ to, userName, otp, expiryMinutes = 10 }) {
@@ -181,6 +266,7 @@ function setTestTransport(transport) {
 module.exports = {
   isConfigured,
   getDiagnosticSummary,
+  buildRawMimeMessage,
   sendMail,
   sendPasswordResetOtp,
   sendEmailVerificationOtp,

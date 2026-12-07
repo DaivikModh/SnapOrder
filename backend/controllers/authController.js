@@ -654,7 +654,7 @@ const AuthController = {
         );
         console.error("sendEmailVerificationOtp mail error:", mailErr.code || "", mailErr.message);
         const detail = !MailService.isConfigured()
-          ? "Email service is not configured on the server (RESEND_API_KEY / MAIL_FROM)."
+          ? "Email service is not configured on the server (GMAIL_USER / GOOGLE_* OAuth credentials)."
           : "Unable to send verification email right now. Please try again later.";
         return res.status(503).json({
           success: false,
