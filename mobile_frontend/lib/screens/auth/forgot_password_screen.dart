@@ -25,6 +25,7 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   bool _obscureNew = true;
   bool _obscureConfirm = true;
   String? _statusMessage;
+  String? _errorMessage;
   int _cooldownSeconds = 0;
   Timer? _cooldownTimer;
 
@@ -61,22 +62,44 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
     });
   }
 
-  Future<void> _sendOtp() async {
-    if (!_requestFormKey.currentState!.validate()) return;
+  String _formatError(Object e) {
+    if (e is TimeoutException) {
+      return 'Server took too long to respond. Please check your connection and try again.';
+    }
+    final msg = e.toString().replaceAll('Exception: ', '').trim();
+    if (msg.contains('SocketException') || msg.contains('Failed host lookup')) {
+      return 'Unable to reach the server. Please check your internet connection.';
+    }
+    return msg.isNotEmpty ? msg : 'Something went wrong. Please try again.';
+  }
+
+  Future<void> _sendOtp({bool isResend = false}) async {
+    final identifier = _identifierController.text.trim();
+    if (!isResend) {
+      if (!(_requestFormKey.currentState?.validate() ?? false)) return;
+    } else if (identifier.isEmpty) {
+      setState(() => _errorMessage = 'Please enter your phone number or verified email.');
+      return;
+    }
+
+    setState(() => _errorMessage = null);
     final auth = Provider.of<AuthProvider>(context, listen: false);
     try {
-      final msg = await auth.forgotPassword(_identifierController.text.trim());
+      final msg = await auth.forgotPassword(identifier);
       if (!mounted) return;
       _startCooldown();
       setState(() {
         _otpSent = true;
+        _errorMessage = null;
         _statusMessage = msg;
       });
     } catch (e) {
       if (!mounted) return;
+      final friendly = _formatError(e);
+      setState(() => _errorMessage = friendly);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(e.toString().replaceAll('Exception: ', '')),
+          content: Text(friendly),
           backgroundColor: Colors.red.shade700,
         ),
       );
@@ -84,7 +107,8 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
   }
 
   Future<void> _resetPassword() async {
-    if (!_resetFormKey.currentState!.validate()) return;
+    if (!(_resetFormKey.currentState?.validate() ?? false)) return;
+    setState(() => _errorMessage = null);
     final auth = Provider.of<AuthProvider>(context, listen: false);
     try {
       await auth.resetPassword(
@@ -103,9 +127,11 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
       Navigator.pop(context);
     } catch (e) {
       if (!mounted) return;
+      final friendly = _formatError(e);
+      setState(() => _errorMessage = friendly);
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
-          content: Text(e.toString().replaceAll('Exception: ', '')),
+          content: Text(friendly),
           backgroundColor: Colors.red.shade700,
         ),
       );
@@ -171,6 +197,30 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                   ],
                 ),
               ),
+
+              if (_errorMessage != null) ...[
+                const SizedBox(height: 14),
+                Container(
+                  padding: const EdgeInsets.all(12),
+                  decoration: BoxDecoration(
+                    color: Colors.red.shade50,
+                    borderRadius: BorderRadius.circular(10),
+                    border: Border.all(color: Colors.red.shade200),
+                  ),
+                  child: Row(
+                    children: [
+                      Icon(Icons.error_outline, color: Colors.red.shade700, size: 18),
+                      const SizedBox(width: 8),
+                      Expanded(
+                        child: Text(
+                          _errorMessage!,
+                          style: TextStyle(fontSize: 13, color: Colors.red.shade900),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
 
               if (_statusMessage != null) ...[
                 const SizedBox(height: 14),
@@ -270,16 +320,20 @@ class _ForgotPasswordScreenState extends State<ForgotPasswordScreen> {
                               onPressed: () => setState(() {
                                 _otpSent = false;
                                 _statusMessage = null;
+                                _errorMessage = null;
                                 _otpController.clear();
                               }),
                               child: const Text('Change Account'),
                             ),
-                            TextButton(
-                              onPressed: (_cooldownSeconds > 0 || auth.isLoading) ? null : _sendOtp,
-                              child: Text(
+                            TextButton.icon(
+                              onPressed: (_cooldownSeconds > 0 || auth.isLoading)
+                                  ? null
+                                  : () => _sendOtp(isResend: true),
+                              icon: const Icon(Icons.refresh, size: 16),
+                              label: Text(
                                 _cooldownSeconds > 0
-                                    ? 'Resend in ${_cooldownSeconds}s'
-                                    : 'Resend Code',
+                                    ? 'Resend OTP (${_cooldownSeconds}s)'
+                                    : 'Resend OTP',
                               ),
                             ),
                           ],

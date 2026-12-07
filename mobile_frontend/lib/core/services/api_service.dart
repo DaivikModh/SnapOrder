@@ -20,7 +20,7 @@ class MultipartImagePart {
 
 class ApiService {
   static const int maxImageBytes = 5 * 1024 * 1024; // 5 MB
-  static const Duration requestTimeout = Duration(seconds: 30);
+  static const Duration requestTimeout = Duration(seconds: 60);
 
   /// Detects actual image MIME type from magic bytes (JPEG, PNG, WebP).
   static String? detectImageMimeType(List<int> bytes) {
@@ -123,6 +123,7 @@ class ApiService {
     dynamic body, {
     bool withAuth = true,
     Map<String, String>? extraHeaders,
+    Duration? timeout,
   }) async {
     final url = Uri.parse('${ApiConstants.baseUrl}$endpoint');
     final headers = await _getHeaders(withAuth: withAuth);
@@ -131,7 +132,7 @@ class ApiService {
     }
     final response = await http
         .post(url, headers: headers, body: jsonEncode(body))
-        .timeout(requestTimeout);
+        .timeout(timeout ?? requestTimeout);
     return _handleResponse(response);
   }
 

@@ -15,12 +15,22 @@ import 'package:frontend/widgets/missing_email_banner.dart';
 class _TestAuthProvider extends AuthProvider {
   Map<String, dynamic>? _mockUser;
   bool _mockShowPrompt;
+  bool failForgot;
 
   _TestAuthProvider({
     Map<String, dynamic>? mockUser,
     bool mockShowPrompt = false,
+    this.failForgot = false,
   })  : _mockUser = mockUser,
         _mockShowPrompt = mockShowPrompt;
+
+  @override
+  Future<String> forgotPassword(String identifier) async {
+    if (failForgot) {
+      throw Exception('Failed to request password reset');
+    }
+    return 'If an account exists, a recovery code has been sent.';
+  }
 
   @override
   Map<String, dynamic>? get user => _mockUser;
@@ -85,6 +95,28 @@ void main() {
       expect(find.text('Reset Your Password'), findsOneWidget);
       expect(find.text('Phone Number or Verified Email'), findsOneWidget);
       expect(find.text('Send Recovery Code'), findsOneWidget);
+    });
+
+    testWidgets('ForgotPasswordScreen switches to OTP tab with Resend OTP when send succeeds', (tester) async {
+      final auth = _TestAuthProvider();
+      await tester.pumpWidget(
+        ChangeNotifierProvider<AuthProvider>.value(
+          value: auth,
+          child: const MaterialApp(
+            localizationsDelegates: [AppLocalizations.delegate],
+            home: ForgotPasswordScreen(),
+          ),
+        ),
+      );
+
+      await tester.pumpAndSettle();
+      await tester.enterText(find.byType(TextFormField).first, 'user@example.com');
+      await tester.tap(find.text('Send Recovery Code'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('6-Digit Recovery Code (OTP)'), findsOneWidget);
+      expect(find.text('Reset Password'), findsOneWidget);
+      expect(find.textContaining('Resend OTP'), findsOneWidget);
     });
   });
 
