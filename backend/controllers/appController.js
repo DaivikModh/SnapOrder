@@ -26,26 +26,56 @@ async function getApkStats() {
 }
 
 /**
+ * Reads and validates an optional external APK release URL (e.g. GitHub Release asset).
+ * Returns a normalized http/https URL string, or null if unset/invalid.
+ */
+function getConfiguredReleaseUrl() {
+  const raw = String(process.env.APP_RELEASE_URL || "").trim();
+  if (!raw) {
+    return null;
+  }
+  try {
+    const parsed = new URL(raw);
+    if (parsed.protocol !== "https:" && parsed.protocol !== "http:") {
+      return null;
+    }
+    return parsed.toString();
+  } catch (_) {
+    return null;
+  }
+}
+
+/**
  * GET /api/app/version
  * Public endpoint returning availability and metadata for the latest APK release.
  */
 exports.getAppVersion = async (req, res) => {
   try {
     const stats = await getApkStats();
-    if (!stats) {
+    if (stats) {
       return res.status(200).json({
         success: true,
-        available: false,
-        message: "No app release is currently available.",
+        available: true,
+        fileName: APK_FILENAME,
+        fileSize: stats.size,
+        downloadUrl: "/api/app/download",
+      });
+    }
+
+    const releaseUrl = getConfiguredReleaseUrl();
+    if (releaseUrl) {
+      return res.status(200).json({
+        success: true,
+        available: true,
+        fileName: APK_FILENAME,
+        downloadUrl: "/api/app/download",
       });
     }
 
     return res.status(200).json({
       success: true,
-      available: true,
-      fileName: APK_FILENAME,
-      fileSize: stats.size,
-      downloadUrl: "/api/app/download",
+      available: false,
+      message: "No app release is currently available.",
     });
   } catch (err) {
     console.error("Failed to check app release status:", err.code || err.message);
@@ -58,12 +88,18 @@ exports.getAppVersion = async (req, res) => {
 
 /**
  * GET /api/app/download
- * Public endpoint that streams the latest release APK directly to the client.
+ * Public endpoint that streams the latest release APK directly to the client,
+ * or redirects to APP_RELEASE_URL (e.g. a GitHub Release asset) when no local APK is present.
  */
 exports.downloadApp = async (req, res) => {
   try {
     const stats = await getApkStats();
     if (!stats) {
+      const releaseUrl = getConfiguredReleaseUrl();
+      if (releaseUrl) {
+        return res.redirect(302, releaseUrl);
+      }
+
       return res.status(404).json({
         success: false,
         message: "The latest app release is currently unavailable.",

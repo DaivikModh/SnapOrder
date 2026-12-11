@@ -57,6 +57,9 @@ function httpGet(urlPath) {
 async function run() {
   console.log("\n=== Public APK Download & Version Endpoint Tests ===\n");
 
+  const origReleaseUrl = process.env.APP_RELEASE_URL;
+  delete process.env.APP_RELEASE_URL;
+
   const hadExistingApk = fs.existsSync(APK_PATH);
   const backupPath = `${APK_PATH}.test-backup`;
   if (hadExistingApk) {
@@ -92,6 +95,34 @@ async function run() {
         !missingBodyStr.includes("SnapOrder"),
       "GET /api/app/download returns 404 without exposing server paths when APK is missing"
     );
+
+    // 3b. Missing local APK + valid APP_RELEASE_URL -> redirects & reports available
+    process.env.APP_RELEASE_URL = "https://github.com/example/snaporder/releases/download/v1.0.0/app-release.apk";
+    const versionRemote = await httpGet("/api/app/version");
+    check(
+      versionRemote.status === 200 &&
+        versionRemote.json?.success === true &&
+        versionRemote.json?.available === true &&
+        versionRemote.json?.fileName === "app-release.apk" &&
+        versionRemote.json?.downloadUrl === "/api/app/download",
+      "GET /api/app/version reports available when APP_RELEASE_URL is set"
+    );
+
+    const downloadRemote = await httpGet("/api/app/download");
+    check(
+      downloadRemote.status === 302 &&
+        downloadRemote.headers["location"] === process.env.APP_RELEASE_URL,
+      "GET /api/app/download redirects (302) to APP_RELEASE_URL when local APK is missing"
+    );
+
+    // 3c. Invalid APP_RELEASE_URL is ignored safely
+    process.env.APP_RELEASE_URL = "javascript:alert(1)";
+    const downloadInvalidUrl = await httpGet("/api/app/download");
+    check(
+      downloadInvalidUrl.status === 404,
+      "GET /api/app/download rejects non-http(s) APP_RELEASE_URL and returns 404"
+    );
+    delete process.env.APP_RELEASE_URL;
 
     // 4. Create a dummy 2MB APK file to verify streaming, headers, and integrity
     const sampleSize = 2 * 1024 * 1024;
@@ -161,6 +192,11 @@ async function run() {
       fs.promises.readFile = origPromisesReadFile;
     }
   } finally {
+    if (origReleaseUrl !== undefined) {
+      process.env.APP_RELEASE_URL = origReleaseUrl;
+    } else {
+      delete process.env.APP_RELEASE_URL;
+    }
     // Clean up test APK and restore any pre-existing APK
     if (fs.existsSync(APK_PATH)) {
       fs.unlinkSync(APK_PATH);
