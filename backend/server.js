@@ -7,10 +7,14 @@ require("dotenv").config({ path: path.join(__dirname, ".env") });
 const app = express();
 const PORT = process.env.PORT || 3000;
 
-// Ensure uploads folder exists
+// Ensure uploads and release app folders exist
 const uploadsDir = path.join(__dirname, "uploads");
 if (!fs.existsSync(uploadsDir)) {
   fs.mkdirSync(uploadsDir, { recursive: true });
+}
+const releaseAppDir = path.join(__dirname, "release app");
+if (!fs.existsSync(releaseAppDir)) {
+  fs.mkdirSync(releaseAppDir, { recursive: true });
 }
 
 // Middlewares
@@ -26,6 +30,7 @@ const adminRoutes = require("./routes/admin");
 const ownerRoutes = require("./routes/owner");
 const customerRoutes = require("./routes/customer");
 const notificationRoutes = require("./routes/notifications");
+const appRoutes = require("./routes/app");
 const translationService = require("./services/translationService");
 const MailService = require("./services/mailService");
 const { normalizeEmail, isValidEmail } = require("./utils/validation");
@@ -39,6 +44,7 @@ app.use("/api/admin", adminRoutes);
 app.use("/api/owner", ownerRoutes);
 app.use("/api/customer", customerRoutes);
 app.use("/api/notifications", notificationRoutes);
+app.use("/api/app", appRoutes);
 
 // Health check
 app.get("/api/health", (req, res) => {
